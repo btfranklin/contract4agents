@@ -1,9 +1,28 @@
-"""Small strict JSON decoding primitives for versioned public artifacts."""
+"""Small strict JSON decoding primitives for public artifacts and model output."""
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from typing import cast
+
+
+def decode_json(text: str) -> object:
+    """Reject duplicate keys and non-finite values before typed validation."""
+
+    def pairs(items: list[tuple[str, object]]) -> dict[str, object]:
+        result: dict[str, object] = {}
+        for key, value in items:
+            if key in result:
+                raise ValueError("Duplicate JSON key")
+            result[key] = value
+        return result
+
+    def constant(value: str) -> object:
+        raise ValueError("Non-finite JSON number")
+
+    value: object = json.loads(text, object_pairs_hook=pairs, parse_constant=constant)
+    return value
 
 
 def json_object(label: str, value: object) -> Mapping[str, object]:
@@ -45,6 +64,7 @@ def require_exact_keys(
 
 
 __all__ = [
+    "decode_json",
     "json_array",
     "json_object",
     "json_string",

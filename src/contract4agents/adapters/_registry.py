@@ -112,9 +112,27 @@ def _agentcore_harness_registration() -> AdapterRegistration:
     )
 
 
+def _metacognitron_registration() -> AdapterRegistration:
+    from contract4agents.adapters._metacognitron import (
+        metacognitron_planner_capabilities,
+        metacognitron_target_binding_validator,
+        metacognitron_target_profile_validator,
+    )
+    from contract4agents.materialization._metacognitron import MetacognitronMaterializationProvider
+
+    return AdapterRegistration(
+        adapter="metacognitron",
+        planner_capabilities=metacognitron_planner_capabilities,
+        provider_factory=MetacognitronMaterializationProvider,
+        binding_validator=metacognitron_target_binding_validator,
+        profile_validator=metacognitron_target_profile_validator,
+    )
+
+
 _REGISTRATION_FACTORIES: dict[str, Callable[[], AdapterRegistration]] = {
     "agentcore_harness": _agentcore_harness_registration,
     "google_adk": _google_adk_registration,
+    "metacognitron": _metacognitron_registration,
     "openai": _openai_registration,
     "strands": _strands_registration,
 }

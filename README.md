@@ -219,11 +219,13 @@ generation commands.
 | OpenAI Agents SDK | Agents, function tools, delegations, and handoffs | [OpenAI target](docs/reference/openai-adapter.md) |
 | Strands Agents | Agents, typed tools, and agents used as tools | [Strands target](docs/reference/strands-adapter.md) |
 | Google ADK | Agents, tools, and typed agent sub-branches | [Google ADK target](docs/reference/google-adk-adapter.md) |
+| Metacognitron | One typed agent with preapproved host tools | [Metacognitron target](docs/reference/metacognitron-adapter.md) |
 | AgentCore Harness | Derived configuration and typed handles for verified deployed agents | [Harness target](docs/reference/agentcore-harness-adapter.md) |
 
 Install the corresponding extra: `contract4agents[openai]`,
 `contract4agents[strands]`, `contract4agents[google-adk]`, or
-`contract4agents[agentcore-harness]`.
+`contract4agents[agentcore-harness]`. For Metacognitron, install the library
+in the same Python 3.14 environment as Contract4Agents.
 
 The [Harness Research example](examples/harness-research/README.md) runs with
 synthetic transport offline. Its live route requires explicit deployment and
