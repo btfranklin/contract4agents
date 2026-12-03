@@ -292,6 +292,7 @@ class GraphValidationEvidence:
         allowed = {
             "agent.name",
             "agent.identity",
+            "agent.instructions",
             "agent.model",
             "agent.model_options",
             "agent.output_type",

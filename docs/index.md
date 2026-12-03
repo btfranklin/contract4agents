@@ -49,6 +49,8 @@ These guides cover optional assessment and application-specific design:
   interventions, typed tools, and delegation.
 - [Google ADK Target](reference/google-adk-adapter.md): native ADK agents,
   confirmation, typed tools, delegation, and Google Search.
+- [Metacognitron Target](reference/metacognitron-adapter.md) for one typed agent
+  with preapproved host tools.
 - [AgentCore Harness Target](reference/agentcore-harness-adapter.md): managed
   configuration, deployment verification, and typed client invocation.
 - [CLI](reference/cli.md): public commands and their side effects.

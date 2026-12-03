@@ -9,6 +9,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import TypeGuard
 
+from contract4agents._strict_json import decode_json
 from contract4agents.ir import FrozenJsonValue, FrozenMap
 from contract4agents.materialization._harness_configuration import content_digest, frozen_object, thaw
 
@@ -38,24 +39,6 @@ def _encode_stream_value(value: object) -> str:
     if isinstance(value, bytes | bytearray | memoryview):
         return base64.b64encode(bytes(value)).decode("ascii")
     raise TypeError(f"Unsupported stream value: {type(value).__name__}")
-
-
-def decode_json(text: str) -> object:
-    """Reject duplicate keys and non-finite values before typed validation."""
-
-    def pairs(items: list[tuple[str, object]]) -> dict[str, object]:
-        result: dict[str, object] = {}
-        for key, value in items:
-            if key in result:
-                raise ValueError("Duplicate JSON key")
-            result[key] = value
-        return result
-
-    def constant(value: str) -> object:
-        raise ValueError("Non-finite JSON number")
-
-    value: object = json.loads(text, object_pairs_hook=pairs, parse_constant=constant)
-    return value
 
 
 def _is_object(value: object) -> TypeGuard[Mapping[str, object]]:

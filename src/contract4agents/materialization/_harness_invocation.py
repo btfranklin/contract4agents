@@ -12,7 +12,7 @@ from typing import Literal, cast
 
 from pydantic import ValidationError
 
-from contract4agents._strict_json import json_array, json_object, json_string
+from contract4agents._strict_json import decode_json, json_array, json_object, json_string
 from contract4agents.ir import FrozenJsonValue, FrozenMap
 from contract4agents.materialization._harness_batch import HarnessBatchCall, HarnessBatchResult, HarnessPendingBatch
 from contract4agents.materialization._harness_configuration import (
@@ -38,7 +38,7 @@ from contract4agents.materialization._harness_models import (
     HarnessResult,
     HarnessRunContext,
 )
-from contract4agents.materialization._harness_stream import HarnessStream, decode_json
+from contract4agents.materialization._harness_stream import HarnessStream
 from contract4agents.materialization._types import normalize_structural_value
 from contract4agents.tracing import (
     NormalizedTraceSink,
