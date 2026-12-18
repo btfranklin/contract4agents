@@ -225,7 +225,7 @@ def generate_zod_schemas(
         for type_field in type_def.fields:
             schema = _zod_type(type_field.type_ref)
             if type_field.has_default:
-                schema = f"{schema}.default({_typescript_literal(type_field.default)})"
+                schema = f"{schema}.prefault({_typescript_literal(type_field.default)})"
             elif isinstance(type_field.type_ref, NullableTypeRef):
                 schema = f"{schema}.optional().default(null)"
             lines.append(f"      {type_field.name}: {schema},")
@@ -327,7 +327,7 @@ def _header(comment: str, digest: str) -> list[str]:
 def _pydantic_model(type_def: TypeIR) -> list[str]:
     lines = [
         f"class {type_def.name}(BaseModel):",
-        '    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)',
+        '    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False, validate_default=True)',
     ]
     if type_def.description:
         lines.insert(1, f'    """{_python_docstring(type_def.description)}"""')

@@ -15,7 +15,8 @@ from pydantic import ValidationError
 
 from contract4agents._portable_validation import is_portable_datetime
 from contract4agents.codegen import generate_pydantic_models, generate_typescript_types, generate_zod_schemas
-from contract4agents.compiler import build_artifacts
+from contract4agents.compiler import build_artifacts, compile_project
+from contract4agents.diagnostics import ContractError
 from contract4agents.ir import (
     CanonicalIR,
     FrozenMap,
@@ -735,3 +736,41 @@ def _schema_valid(validator: Draft202012Validator, value: object) -> bool:
 def _property_schema(schema: Mapping[str, object], name: str) -> dict[str, object]:
     properties = cast(dict[str, object], schema["properties"])
     return cast(dict[str, object], properties[name])
+
+
+@pytest.mark.parametrize("source", [
+    "type Node:\n    next: Node = {}",
+    "type A:\n    items: list[B] = [{}]\ntype B:\n    parent: A = {}",
+])
+def test_recursive_default_expansion_is_rejected(tmp_path: Path, source: str) -> None:
+    (tmp_path / "source.contract").write_text(source)
+    with pytest.raises(ContractError, match="SEM146"):
+        compile_project(tmp_path)
+
+
+def test_omitted_defaults_match_explicit_inputs_in_every_target(tmp_path: Path) -> None:
+    (tmp_path / "source.contract").write_text("""type Child:
+    count: integer = 3
+
+type Reply:
+    child: Child = {}
+    created: datetime = "2024-01-01T12:00:00Z"
+""")
+    ir = compile_project(tmp_path).ir
+    namespace: dict[str, object] = {"__name__": "generated_defaults"}
+    exec(compile(generate_pydantic_models(ir), "<generated>", "exec"), namespace)
+    explicit = {"child": {}, "created": "2024-01-01T12:00:00Z"}
+    for models in (namespace, build_pydantic_types(ir)):
+        model = generated_model(models, "Reply")
+        omitted = model.model_validate({})
+        assert omitted == model.model_validate(explicit)
+        assert omitted.model_dump() == {"child": {"count": 3}, "created": datetime(2024, 1, 1, 12, tzinfo=UTC)}
+
+    schema = tmp_path / "schema.ts"
+    schema.write_text(generate_zod_schemas(ir))
+    corpus = tmp_path / "defaults.json"
+    corpus.write_text(json.dumps([
+        {"name": name, "value": value, "valid": True, "expected": {**explicit, "child": {"count": 3}}}
+        for name, value in (("explicit", explicit), ("omitted", {}))
+    ]))
+    subprocess.run(["node", str(ZOD_HARNESS), str(schema), "Reply", str(corpus)], check=True)

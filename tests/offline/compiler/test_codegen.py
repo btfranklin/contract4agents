@@ -106,7 +106,7 @@ def test_pydantic_generation_covers_portable_types_defaults_and_forward_refs() -
     assert "from datetime import datetime" in source
     assert "from contract4agents" not in source
     assert "def parse_portable_datetime(value: object) -> datetime:" in source
-    assert 'model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)' in source
+    assert 'ConfigDict(extra="forbid", strict=True, allow_inf_nan=False, validate_default=True)' in source
     assert "address: Address" in source
     assert "aliases: list[str] = []" in source
     assert "labels: dict[str, str]" in source
@@ -183,10 +183,10 @@ def test_typescript_and_zod_generation_cover_all_portable_type_forms() -> None:
     assert 'import { z } from "zod";' in zod
     assert 'import type { Address, Incident } from "./types";' in zod
     assert "address: z.lazy(() => AddressSchema)," in zod
-    assert "aliases: z.array(z.string()).default([])," in zod
+    assert "aliases: z.array(z.string()).prefault([])," in zod
     assert "labels: z.record(z.string(), z.string())," in zod
-    assert "score: z.number().nullable().default(null)," in zod
-    assert "active: z.boolean().default(true)," in zod
+    assert "score: z.number().nullable().prefault(null)," in zod
+    assert "active: z.boolean().prefault(true)," in zod
     assert "opened_at: portableDatetime()," in zod
     assert ".strict()," in zod
 

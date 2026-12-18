@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from graphlib import CycleError, TopologicalSorter
 
 from contract4agents._portable_validation import is_portable_datetime
 from contract4agents.ast import DatasourceDef, EnumDef, SourceSpan, TypeDef
@@ -22,7 +23,28 @@ from contract4agents.parser._values import unquote
 from contract4agents.semantic_checks._index import ProjectIndex
 
 
-def check_type(type_def: TypeDef, index: ProjectIndex) -> list[Diagnostic]:
+def check_types(index: ProjectIndex) -> list[Diagnostic]:
+    diagnostics: list[Diagnostic] = []
+    # Only omitted defaulted fields cause expansion. Recursive type references alone are safe.
+    dependencies: dict[str, set[str]] = {}
+    for declaration in index.type_defs.values():
+        if isinstance(declaration, EnumDef):
+            diagnostics.extend(check_enum(declaration))
+        else:
+            diagnostics.extend(_check_type(declaration, index, dependencies))
+    try:
+        TopologicalSorter(dependencies).prepare()
+    except CycleError as exc:
+        cycle = exc.args[1]
+        owner, name = cycle[0].split(".", 1)
+        declaration = index.type_defs[owner]
+        assert isinstance(declaration, TypeDef)
+        span = next(field.span for field in declaration.fields if field.name == name)
+        diagnostics.append(Diagnostic("SEM146", f"Recursive default expansion: {' -> '.join(cycle)}", span=span))
+    return diagnostics
+
+
+def _check_type(type_def: TypeDef, index: ProjectIndex, dependencies: dict[str, set[str]]) -> list[Diagnostic]:
     diagnostics: list[Diagnostic] = []
     seen: set[str] = set()
     for field in type_def.fields:
@@ -35,7 +57,10 @@ def check_type(type_def: TypeDef, index: ProjectIndex) -> list[Diagnostic]:
         if field.default is not None:
             raw_type = field.type_name + ("?" if field.nullable else "")
             diagnostics.extend(
-                _check_enum_default(type_def.name, field.name, raw_type, field.default, index, field.span)
+                _check_default(
+                    type_def.name, field.name, raw_type, field.default, index, field.span,
+                    dependencies.setdefault(f"{type_def.name}.{field.name}", set()),
+                )
             )
     return diagnostics
 
@@ -114,13 +139,14 @@ def _named_type_names(type_ref: TypeRef) -> set[str]:
     raise TypeError(f"Unsupported type reference {type(type_ref).__name__}")
 
 
-def _check_enum_default(
+def _check_default(
     type_name: str,
     field_name: str,
     raw_type: str,
     raw_default: str,
     index: ProjectIndex,
     span: SourceSpan | None,
+    dependencies: set[str],
 ) -> list[Diagnostic]:
     try:
         type_ref = parse_type_ref(raw_type)
@@ -130,7 +156,7 @@ def _check_enum_default(
         value = json.loads(raw_default)
     except json.JSONDecodeError:
         value = unquote(raw_default)
-    if _default_conforms(value, type_ref, index):
+    if _default_conforms(value, type_ref, index, dependencies):
         return []
     return [
         Diagnostic(
@@ -141,9 +167,9 @@ def _check_enum_default(
     ]
 
 
-def _default_conforms(value: object, type_ref: TypeRef, index: ProjectIndex) -> bool:
+def _default_conforms(value: object, type_ref: TypeRef, index: ProjectIndex, dependencies: set[str]) -> bool:
     if isinstance(type_ref, NullableTypeRef):
-        return value is None or _default_conforms(value, type_ref.item, index)
+        return value is None or _default_conforms(value, type_ref.item, index, dependencies)
     if isinstance(type_ref, PrimitiveTypeRef):
         if type_ref.name == "string":
             return isinstance(value, str)
@@ -177,10 +203,10 @@ def _default_conforms(value: object, type_ref: TypeRef, index: ProjectIndex) -> 
             return False
         if type_ref.max_items is not None and len(value) > type_ref.max_items:
             return False
-        return all(_default_conforms(item, type_ref.item, index) for item in value)
+        return all(_default_conforms(item, type_ref.item, index, dependencies) for item in value)
     if isinstance(type_ref, MapTypeRef):
         return isinstance(value, dict) and all(
-            isinstance(key, str) and _default_conforms(item, type_ref.value, index)
+            isinstance(key, str) and _default_conforms(item, type_ref.value, index, dependencies)
             for key, item in value.items()
         )
     if isinstance(type_ref, NamedTypeRef):
@@ -195,17 +221,19 @@ def _default_conforms(value: object, type_ref: TypeRef, index: ProjectIndex) -> 
                 return False
             for field in declaration.fields:
                 if field.name not in value:
-                    if not field.nullable and field.default is None:
+                    if field.default is not None:
+                        dependencies.add(f"{declaration.name}.{field.name}")
+                    elif not field.nullable:
                         return False
                     continue
                 field_type = parse_type_ref(
                     field.type_name + ("?" if field.nullable else "")
                 )
-                if not _default_conforms(value[field.name], field_type, index):
+                if not _default_conforms(value[field.name], field_type, index, dependencies):
                     return False
             return True
         return True
     raise TypeError(f"Unsupported type reference {type(type_ref).__name__}")
 
 
-__all__ = ["check_datasource", "check_enum", "check_type", "check_type_ref"]
+__all__ = ["check_datasource", "check_types", "check_type_ref"]

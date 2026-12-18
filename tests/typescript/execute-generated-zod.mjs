@@ -33,7 +33,11 @@ try {
   assert(schema, `Generated schema ${schemaName}Schema was not exported`);
   const corpus = JSON.parse(await fs.readFile(corpusPath, "utf8"));
   for (const entry of corpus) {
-    const actual = schema.safeParse(entry.value).success;
+    const result = schema.safeParse(entry.value);
+    const actual = result.success;
+    if (Object.hasOwn(entry, "expected")) {
+      assert.deepEqual(result.data, entry.expected, entry.name);
+    }
     assert.equal(
       actual,
       entry.valid,

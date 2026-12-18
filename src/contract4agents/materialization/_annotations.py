@@ -37,7 +37,7 @@ def contract_model(name: str, fields: Mapping[str, tuple[object, FieldInfo]]) ->
     factory = cast(Any, create_model)
     return cast(type[BaseModel], factory(
         name,
-        __config__=ConfigDict(extra="forbid", strict=True, allow_inf_nan=False),
+        __config__=ConfigDict(extra="forbid", strict=True, allow_inf_nan=False, validate_default=True),
         __module__="contract4agents.generated",
         **fields,
     ))
