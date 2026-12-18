@@ -422,9 +422,8 @@ def _derive_usage_metrics(evidence: FinalizedTrialEvidence) -> TrialMetrics:
     for event in evidence.trace.events:
         if event.event_type != "provider.usage.reported":
             continue
-        payload = event.data.get("evidence")
         try:
-            usage = ProviderUsageEvidence.from_dict(payload)
+            usage = ProviderUsageEvidence.from_event(event)
         except (TypeError, ValueError):
             return explicit
         values.append(usage)

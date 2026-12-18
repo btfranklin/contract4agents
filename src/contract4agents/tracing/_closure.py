@@ -23,7 +23,7 @@ from contract4agents.tracing._models import (
     TraceEvent,
     TraceRunContext,
 )
-from contract4agents.tracing._provider_evidence import ProviderOutcomeEvidence
+from contract4agents.tracing._provider_evidence import ProviderOutcomeEvidence, ProviderUsageEvidence
 
 TraceClosureStatus = Literal["complete", "incomplete", "unverified"]
 TraceInstrumentationChannel = Literal[
@@ -459,6 +459,16 @@ def validate_trace_closure(trace: NormalizedTrace, closure: TraceClosureEvidence
             )
         if item.outcome_status == "complete":
             _validate_provider_outcome_closure(item, attempt_events)
+        for event in attempt_events:
+            if event.event_type != "provider.usage.reported":
+                continue
+            attempt = TraceAttempt.from_dict(event.data["attempt"])
+            if event.semantic.agent_id != item.agent_id or attempt != item.attempt:
+                raise TraceClosureError("Provider usage event does not match its closure identity")
+            try:
+                ProviderUsageEvidence.from_event(event)
+            except (ValueError, TypeError) as exc:
+                raise TraceClosureError("Invalid provider usage evidence") from exc
         if item.usage_status == "complete" and not any(
             event.event_type == "provider.usage.reported" for event in attempt_events
         ):

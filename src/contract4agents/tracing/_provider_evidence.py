@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import Literal, TypeVar
 
 from contract4agents.ir import SemanticId
+from contract4agents.tracing._models import TraceAttempt, TraceEvent
 
 EvidenceState = Literal["observed", "inferred", "unavailable", "unverified"]
 ProviderOutcomePhase = Literal[
@@ -307,6 +308,20 @@ class ProviderUsageEvidence:
 
     def to_json(self) -> str:
         return json.dumps(self.to_dict(), ensure_ascii=False, separators=(",", ":"), sort_keys=True, allow_nan=False)
+
+    @classmethod
+    def from_event(cls, event: TraceEvent) -> ProviderUsageEvidence:
+        """Bind supplied usage identities to their enclosing normalized event."""
+        usage = cls.from_dict(event.data.get("evidence"))
+        if usage.agent_id is not None and usage.agent_id != event.semantic.agent_id:
+            raise ValueError("Usage agent does not match event")
+        if usage.attempt_id is not None or usage.invocation_id is not None:
+            attempt = TraceAttempt.from_dict(event.data.get("attempt"))
+            if usage.attempt_id is not None and usage.attempt_id != attempt.attempt_id:
+                raise ValueError("Usage attempt does not match event")
+            if usage.invocation_id is not None and usage.invocation_id != attempt.invocation_id:
+                raise ValueError("Usage invocation does not match event")
+        return usage
 
     @classmethod
     def from_dict(cls, value: object) -> ProviderUsageEvidence:

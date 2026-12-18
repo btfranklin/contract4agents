@@ -663,3 +663,19 @@ def test_attempt_budgets_include_every_retry_once(selected: bool) -> None:
     assert {r.metric: (r.actual, r.status) for r in results} == {
         "attempt_count": (3, "violated"), "retry_count": (2, "passed")
     }
+
+
+@pytest.mark.parametrize(("key", "value"), [
+    ("agent_id", "agent:Other"), ("attempt_id", "wrong"), ("invocation_id", "alien")
+])
+def test_usage_must_match_event_identity(key: str, value: str) -> None:
+    ir, plan, trace, closure = _operational_fixture(("trace.input_tokens == 10",), include_outcome=False)
+    assert closure is not None
+    event = trace.events[-1]
+    data = {**event.data, "evidence": {**_usage().to_dict(), key: value}}
+    trace = NormalizedTrace((*trace.events[:-1], replace(event, data=data)))
+    closure = replace(closure, frontier=TraceFrontier.from_trace(trace))
+    system = planned_system(ir, plan)
+    assert assess_operational_controls(system, trace)[0].status == "unverified"
+    with pytest.raises(TraceClosureError, match="usage evidence"):
+        assess_operational_controls(system, trace, closure=closure)

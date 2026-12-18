@@ -338,9 +338,8 @@ def _usage(events: tuple[TraceEvent, ...], selected_attempts: tuple[TraceAttempt
     for event in events:
         if selected_ids and not _event_attempt_matches(event, selected_ids):
             continue
-        payload = event.data.get("evidence")
         try:
-            evidence = ProviderUsageEvidence.from_dict(payload)
+            evidence = ProviderUsageEvidence.from_event(event)
         except (TypeError, ValueError):
             return None
         existing = aggregates.get(evidence.aggregation_identity)

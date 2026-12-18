@@ -487,7 +487,7 @@ async def test_usage_tokens_preserve_cost_and_latency_for_thresholds_and_baselin
     usage = ProviderUsageEvidence(
         scope="attempt", coverage="complete", aggregation_identity="one", aggregation_basis="one call",
         provenance="fixture", request_count=1, input_tokens=10, output_tokens=5, total_tokens=15,
-        agent_id=semantic_id("agent", "SupportAgent"), attempt_id="attempt-1",
+        agent_id=semantic_id("agent", "SupportAgent"),
     )
     events = [*_event_data(), {"event_type": "provider.usage.reported", "data": {"evidence": usage.to_dict()}}]
     output = {"status": "ok", "message": "done"}
