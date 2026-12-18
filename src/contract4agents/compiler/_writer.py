@@ -14,7 +14,7 @@ from contract4agents.compiler._ownership import (
     inspect_output,
     unsafe,
 )
-from contract4agents.compiler._publication import publish
+from contract4agents.compiler._publication import publication_lock, publish, require_idle
 from contract4agents.diagnostics import ContractError, Diagnostic
 from contract4agents.ir import canonical_ir_data
 from contract4agents.output_paths import validate_output_dir
@@ -47,8 +47,10 @@ def _write_project_artifacts(
     output_dir = _destination(output, project)
     files = _artifact_files(artifacts)
     expected = expected_inventory(files)
-    existing = inspect_output(output_dir)
     if check:
+        require_idle(output_dir)
+        existing = inspect_output(output_dir)
+        require_idle(output_dir)
         stale = sorted(name for name in existing.files.keys() | expected.files.keys()
                        if existing.files.get(name) != expected.files.get(name))
         if existing.manifest != expected.manifest:
@@ -66,8 +68,10 @@ def _write_project_artifacts(
             )
         return
 
-    existing.require_owned(output_dir, expected.files)
-    publish(output_dir, files, expected, existing)
+    with publication_lock(output_dir):
+        existing = inspect_output(output_dir)
+        existing.require_owned(output_dir, expected.files)
+        publish(output_dir, files, expected, existing)
 
 
 def _artifact_files(artifacts: CompilerArtifacts) -> dict[str, bytes]:

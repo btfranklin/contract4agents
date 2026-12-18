@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from contract4agents.compiler._ownership import (
@@ -15,6 +17,39 @@ from contract4agents.compiler._ownership import (
 from contract4agents.diagnostics import ContractError, Diagnostic
 
 RECOVERY_PREFIX = ".compiler-recovery-"
+_LOCK = ".compiler-lock"
+
+
+def _busy(path: Path) -> ContractError:
+    return ContractError([
+        Diagnostic(
+            "COMPILE005",
+            f"Compiler output is locked at `{path}`",
+            hint="Wait for publication to finish. Inspect interrupted builds before removing a stale lock.",
+        )
+    ])
+
+
+def require_idle(root: Path) -> None:
+    lock = root / _LOCK
+    if lock.exists() or lock.is_symlink():
+        raise _busy(lock)
+
+
+@contextmanager
+def publication_lock(root: Path) -> Iterator[None]:
+    """Acquire an exclusive directory without ever taking over another writer's lock."""
+
+    root.mkdir(parents=True, exist_ok=True)
+    lock = root / _LOCK
+    try:
+        lock.mkdir()
+    except FileExistsError as exc:
+        raise _busy(lock) from exc
+    try:
+        yield
+    finally:
+        lock.rmdir()
 
 
 def _move(source: Path, destination: Path) -> None:
@@ -29,7 +64,6 @@ def _require_snapshot(root: Path, expected: Inventory) -> None:
 
 
 def publish(root: Path, files: dict[str, bytes], expected: Inventory, existing: Inventory) -> None:
-    root.mkdir(parents=True, exist_ok=True)
     for entry in root.iterdir():
         if entry.name.startswith(RECOVERY_PREFIX):
             unsafe(entry, "unresolved compiler recovery directory")

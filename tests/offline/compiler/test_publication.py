@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -222,3 +224,44 @@ def test_edits_during_publication_are_retained_on_verification_failure(
     backup, = root.glob(".compiler-recovery-*")
     assert (backup / "unpublished/docs/notes.md").read_text() == "new work"
     assert all((root / path).read_bytes() == data for path, data in before.items())
+
+
+def test_competing_process_cannot_publish_mid_replacement(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = _project(tmp_path / "first")
+    other = _project(tmp_path / "second", "Second")
+    root = tmp_path / "out"
+    compile_project(source, root)
+    rename = Path.rename
+    attempted = False
+
+    def competing_compile(self: Path, target: Path) -> Path:
+        nonlocal attempted
+        if target == root / "schemas" and not attempted:
+            attempted = True
+            before = _snapshot(root)
+            result = subprocess.run(
+                [sys.executable, "-m", "contract4agents", "compile", str(other), "--out", str(root)],
+                capture_output=True, text=True, timeout=30, check=False,
+            )
+            assert result.returncode != 0 and "COMPILE005" in result.stderr
+            assert _snapshot(root) == before
+        return rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", competing_compile)
+    compile_project(_project(source, "First"), root)
+    assert attempted
+    compile_project(source, root, check=True)
+    compile_project(other, root)
+    compile_project(other, root, check=True)
+    assert not (root / "schemas/schemas").exists()
+
+
+@pytest.mark.parametrize("check", [True, False])
+def test_existing_lock_is_never_taken_over(tmp_path: Path, check: bool) -> None:
+    source = _project(tmp_path / "source")
+    root = tmp_path / "build"
+    lock = root / ".compiler-lock"
+    lock.mkdir(parents=True)
+    with pytest.raises(ContractError, match="COMPILE005"):
+        compile_project(source, root, check=check)
+    assert list(root.iterdir()) == [lock]
