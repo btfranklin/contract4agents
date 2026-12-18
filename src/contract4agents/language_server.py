@@ -124,6 +124,8 @@ def _register_lifecycle(server: ContractLanguageServer) -> None:
         changed_paths: list[Path] = []
         for change in params.changes:
             path = _path(change.uri)
+            if server.workspace.get_text_document(change.uri).version is not None:
+                continue
             server.contracts.refresh_document(path)
             changed_paths.append(path)
         for path in changed_paths:
@@ -202,9 +204,23 @@ def _register_navigation(server: ContractLanguageServer) -> None:
             raise JsonRpcInvalidParams(str(exc)) from exc
         changes: dict[str, list[types.TextEdit]] = defaultdict(list)
         for edit in edits:
+            indexed = server.contracts.document(edit.path)
+            if indexed is None or indexed.source != _text_document(server, edit.path).source:
+                raise JsonRpcInvalidParams("A document changed during rename. Refresh and retry.")
             changes[from_fs_path(str(edit.path))].append(
                 types.TextEdit(_lsp_range(server, edit.path, edit.range), edit.new_text)
             )
+        capabilities = server.client_capabilities.workspace
+        if capabilities and capabilities.workspace_edit and capabilities.workspace_edit.document_changes:
+            return types.WorkspaceEdit(document_changes=[
+                types.TextDocumentEdit(
+                    types.OptionalVersionedTextDocumentIdentifier(
+                        uri=uri, version=server.workspace.get_text_document(uri).version
+                    ),
+                    [*items],
+                )
+                for uri, items in changes.items()
+            ])
         return types.WorkspaceEdit(changes=dict(changes))
 
 

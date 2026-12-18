@@ -295,3 +295,16 @@ def _completion_labels(
 def _semantic_kind_at(tokens: tuple[SourceSemanticToken, ...], source: str, needle: str) -> str | None:
     position = _position_of(source, needle)
     return next((item.kind for item in tokens if item.range.contains(position)), None)
+
+
+def test_cross_file_rename_waits_for_current_references(tmp_path: Path) -> None:
+    types_path, agent_path, service = _project(tmp_path)
+    position = _position_of(TYPES, "SectionResearchInput")
+    broken = AGENT.replace("SectionResearchInput", "SomethingElse") + "    use "
+    assert service.update_document(agent_path, broken).module is None
+    assert len(service.references(types_path, position)) == 2
+    assert service.rename_target(types_path, position) is None
+    assert service.rename(types_path, position, "Request") == []
+    assert service.rename(agent_path, _position_of(AGENT, "SectionResearchInput"), "Request") == []
+    service.update_document(agent_path, AGENT)
+    assert len(service.rename(types_path, position, "Request")) == 2

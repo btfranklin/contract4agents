@@ -9,10 +9,13 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import IO
 
+import pytest
+
 from contract4agents._strict_json import json_object
 
 
-def test_language_server_stdio_handshake_and_navigation(tmp_path: Path) -> None:
+@pytest.mark.parametrize("versioned", [False, True])
+def test_language_server_stdio_handshake_and_navigation(tmp_path: Path, versioned: bool) -> None:
     source = """\
 type Input:
     topic: string
@@ -56,6 +59,7 @@ agent Researcher(request: Input) -> Output:
                     "rootUri": tmp_path.as_uri(),
                     "workspaceFolders": [{"uri": tmp_path.as_uri(), "name": "fixture"}],
                     "capabilities": {
+                        "workspace": {"workspaceEdit": {"documentChanges": versioned}},
                         "textDocument": {
                             "rename": {"prepareSupport": True},
                         }
@@ -179,7 +183,12 @@ agent Researcher(request: Input) -> Output:
                 "newName": "ResearchInput",
             },
         )
-        assert len(_array(_object(_object(rename)["changes"])[path.as_uri()])) == 2
+        if versioned:
+            change, = _array(_object(rename)["documentChanges"])
+            assert _object(change)["textDocument"] == {"uri": path.as_uri(), "version": 1}
+            assert len(_array(_object(change)["edits"])) == 2
+        else:
+            assert len(_array(_object(_object(rename)["changes"])[path.as_uri()])) == 2
 
         completion = _request(
             process.stdin,

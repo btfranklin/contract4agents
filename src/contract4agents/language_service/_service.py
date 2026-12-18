@@ -145,7 +145,7 @@ class LanguageService:
         pattern = _DOTTED_NAME_RE if key.kind in {"tool", "datasource", "external_context"} else _NAME_RE
         if pattern.fullmatch(new_name) is None:
             raise ValueError(f"`{new_name}` is not a valid {key.kind.replace('_', ' ')} name")
-        return [SourceEdit(item_path, item.range, new_name) for item_path, item in workspace.occurrences(key)]
+        return [SourceEdit(item_path, item.range, new_name) for item_path, item in workspace.rename_occurrences(key)]
 
     def rename_target(self, path: Path, position: SourcePosition) -> SourceRange | None:
         workspace = self.workspace_for(path)
@@ -155,7 +155,7 @@ class LanguageService:
         key = self._resolve_key(workspace, occurrence)
         if key is None or key.kind in {"field", "stage"}:
             return None
-        return occurrence.range
+        return occurrence.range if workspace.rename_occurrences(key) else None
 
     def completions(self, path: Path, position: SourcePosition) -> list[CompletionSuggestion]:
         workspace = self.workspace_for(path)

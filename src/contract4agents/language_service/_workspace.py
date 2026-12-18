@@ -81,6 +81,13 @@ class LanguageWorkspace:
             matches.extend((path, item) for item in document.occurrences if item.symbol == symbol)
         return matches
 
+    def rename_occurrences(self, symbol: SymbolId) -> list[tuple[Path, SourceOccurrence]]:
+        """Never edit a partial set of references or use last-valid navigation spans."""
+        matches = self.occurrences(symbol)
+        if any(self.documents[path].module is None for path, _ in matches):
+            return []
+        return matches
+
     def _source_paths(self) -> list[Path]:
         return sorted(
             path.resolve()
