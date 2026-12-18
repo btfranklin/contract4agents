@@ -280,7 +280,7 @@ def _assess_one(
             for event in trace.events
             if event.data.get("attempt") is not None and event.semantic.agent_id == agent_id
         )
-        attempts = selected_attempts or all_attempts
+        attempts = all_attempts
         if not attempts:
             return _result(
                 control_id,
@@ -292,7 +292,7 @@ def _assess_one(
                 operator=parsed.operator,
             )
         actual = (
-            len(attempts) if parsed.metric == "attempt_count" else sum(max(item.number - 1, 0) for item in attempts)
+            len(attempts) if parsed.metric == "attempt_count" else sum(item.retry_of is not None for item in attempts)
         )
         evidence_events = events + selection_events
         required_channel = "agent"

@@ -634,3 +634,32 @@ def test_trace_closure_manifest_and_validation_reject_bad_identity() -> None:
         validate_trace_closure(trace, replace(closure, context=replace(closure.context, run_id="run-2")))
     with pytest.raises(ValueError, match="context"):
         validate_trace_closure(trace, replace(closure, context=replace(closure.context, thread_id="thread-2")))
+
+
+@pytest.mark.parametrize("selected", [False, True])
+def test_attempt_budgets_include_every_retry_once(selected: bool) -> None:
+    ir, plan, trace, closure = _operational_fixture(
+        ("trace.attempt_count <= 1", "trace.retry_count <= 2"), include_outcome=False, include_usage=False
+    )
+    assert closure is not None
+    events = []
+    attempts = []
+    for i in range(1, 4):
+        attempt = TraceAttempt("research:1", f"a{i}", i, f"a{i-1}" if i > 1 else None)
+        attempts.append(replace(closure.attempts[0], attempt=attempt))
+        for event in trace.events[1:]:
+            events.append(replace(
+                event, event_id=f"{i}-{event.event_id}", timestamp=i * 5 + event.timestamp,
+                parent_event_id=f"{i}-{event.parent_event_id}" if event.parent_event_id else None,
+                data={"attempt": attempt.to_dict()},
+            ))
+    if selected:
+        events.append(replace(
+            trace.events[0], timestamp=20, data={"attempt": attempts[-1].attempt.to_dict(), "outcome": "succeeded"}
+        ))
+    trace = NormalizedTrace(tuple(events))
+    closure = replace(closure, frontier=TraceFrontier.from_trace(trace), attempts=tuple(attempts))
+    results = assess_operational_controls(planned_system(ir, plan), trace, closure=closure)
+    assert {r.metric: (r.actual, r.status) for r in results} == {
+        "attempt_count": (3, "violated"), "retry_count": (2, "passed")
+    }
