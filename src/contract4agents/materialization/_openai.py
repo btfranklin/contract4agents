@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 import importlib.metadata
 import json
 from collections.abc import Awaitable, Mapping
@@ -22,6 +21,7 @@ from contract4agents.materialization._models import (
     GraphValidationEvidence,
     NativeAgentGraph,
 )
+from contract4agents.materialization._openai_handoff import discard_history
 from contract4agents.materialization._openai_validation import validate_openai_graph
 from contract4agents.materialization._options import thaw_mapping
 from contract4agents.materialization._tracing import (
@@ -363,24 +363,11 @@ class AgentsSDK:
     ) -> object:
         from agents import handoff
 
-        input_filter = None
-        if history == "none":
-
-            def discard_history(data: object) -> object:
-                return cast(PythonCallable[object], dataclasses.replace)(
-                    data,
-                    input_history=(),
-                    pre_handoff_items=(),
-                    new_items=(),
-                    input_items=(),
-                )
-
-            input_filter = discard_history
         return cast(PythonCallable[object], handoff)(
             child,
             tool_name_override=openai_tool_name(name),
             tool_description_override=description,
-            input_filter=input_filter,
+            input_filter=discard_history if history == "none" else None,
             nest_handoff_history=history == "full",
         )
 

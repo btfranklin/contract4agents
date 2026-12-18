@@ -13,6 +13,7 @@ from pydantic import BaseModel, TypeAdapter
 from contract4agents.adapters._openai_names import openai_tool_name
 from contract4agents.ir import FrozenMap, SemanticId
 from contract4agents.materialization import NativeAgentDescription, NativeToolDescription
+from contract4agents.materialization._openai_handoff import discard_history
 from contract4agents.runtime import EnvironmentProvider
 from contract4agents.target_bindings import BindingEntry
 
@@ -34,7 +35,8 @@ class FakeTool:
 class FakeHandoff:
     name: str
     child: object
-    history: str
+    nest_handoff_history: bool
+    input_filter: object | None
 
 
 @dataclass
@@ -141,7 +143,7 @@ class FakeOpenAISDK:
         history: str,
     ) -> object:
         del description
-        return FakeHandoff(name, child, history)
+        return FakeHandoff(name, child, history == "full", discard_history if history == "none" else None)
 
     def attach(self, agent: object, *, tools: tuple[object, ...], handoffs: tuple[object, ...]) -> None:
         assert isinstance(agent, FakeAgent)

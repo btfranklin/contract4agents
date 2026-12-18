@@ -19,6 +19,7 @@ from contract4agents.materialization._configuration import (
 )
 from contract4agents.materialization._errors import MaterializationError, MaterializationIssue
 from contract4agents.materialization._models import ConfigurationConformanceEvidence, SchemaConformanceEvidence
+from contract4agents.materialization._openai_handoff import observed_handoff_schema
 from contract4agents.materialization._options import thaw_mapping
 from contract4agents.materialization._types import (
     GeneratedType,
@@ -195,18 +196,17 @@ def validate_openai_configuration(
             if edge.mode == "delegate"
             else {"mode": "handoff", "history": edge.history}
         )
-        actual_schema = (
-            sdk.describe_tool(native_edge).input_schema
-            if native_edge is not None and edge.mode == "delegate"
-            else ({"mode": "handoff", "history": edge.history} if native_edge is not None else MISSING)
-        )
+        if edge.mode == "delegate":
+            actual_schema = sdk.describe_tool(native_edge).input_schema if native_edge is not None else MISSING
+        else:
+            actual_schema = observed_handoff_schema(native_edge)
         add(
             configuration_evidence(
                 edge_id,
                 "edge.schema",
                 expected_schema,
                 actual_schema,
-                source="native_schema",
+                source="native_schema" if edge.mode == "delegate" else "native_readback",
                 safe=False,
             ),
             edge_id,

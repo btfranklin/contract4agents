@@ -20,6 +20,7 @@ from contract4agents.materialization import (
     AgentsSDK,
     GraphValidationEvidence,
     MaterializationError,
+    OpenAIMaterializationProvider,
     SchemaConformanceEvidence,
 )
 from contract4agents.target_bindings import BindingEntry
@@ -375,3 +376,25 @@ def test_openai_hosted_tool_option_errors_are_structured() -> None:
 
     assert [issue.code for issue in caught.value.issues] == ["MAT304"]
     assert "Invalid OpenAI web-search options" in caught.value.issues[0].message
+
+
+@pytest.mark.parametrize("drift, code", [("full", "MAT410"), ("unknown_filter", "MAT411")])
+def test_handoff_history_is_observed_from_native_configuration(
+    tmp_path: Path, drift: str, code: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_project(tmp_path)
+    source = next(tmp_path.glob("*.contract"))
+    source.write_text(source.read_text().replace("history = full", "history = none"))
+    assert materialize(tmp_path, target="openai", profile="test").validation.complete
+
+    class DriftingSDK(AgentsSDK):
+        def create_handoff(self, *, name: str, description: str, child: object, history: str) -> object:
+            result = super().create_handoff(
+                name=name, description=description, child=child, history="full" if drift == "full" else history
+            )
+            if drift == "unknown_filter":
+                monkeypatch.setattr(result, "input_filter", lambda data: data)
+            return result
+
+    with pytest.raises(MaterializationError, match=code):
+        materialize(tmp_path, target="openai", profile="test", provider=OpenAIMaterializationProvider(DriftingSDK()))
