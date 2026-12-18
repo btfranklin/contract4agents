@@ -12,6 +12,9 @@ from typing import Annotated, Any, Literal, cast
 from pydantic import BaseModel, ConfigDict, Field, create_model
 from pydantic.fields import FieldInfo
 
+from contract4agents._portable_validation import reserved_model_field
+from contract4agents.materialization._errors import MaterializationError, MaterializationIssue
+
 
 def enum_annotation(values: tuple[str, ...]) -> object:
     return Literal.__getitem__(values)
@@ -34,6 +37,9 @@ def constrained_annotation(item: object, metadata: object) -> object:
 
 
 def contract_model(name: str, fields: Mapping[str, tuple[object, FieldInfo]]) -> type[BaseModel]:
+    for key in fields:
+        if reserved_model_field(key):
+            raise MaterializationError((MaterializationIssue("MAT208", f"Reserved Pydantic field: {name}.{key}"),))
     factory = cast(Any, create_model)
     return cast(type[BaseModel], factory(
         name,

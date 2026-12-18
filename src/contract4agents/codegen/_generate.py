@@ -8,6 +8,7 @@ import re
 from collections.abc import Iterable, Mapping
 from pathlib import PurePosixPath
 
+from contract4agents._portable_validation import reserved_model_field
 from contract4agents.codegen._model import (
     GENERATION_TARGETS,
     GENERATOR_VERSION,
@@ -332,6 +333,8 @@ def _pydantic_model(type_def: TypeIR) -> list[str]:
     if type_def.description:
         lines.insert(1, f'    """{_python_docstring(type_def.description)}"""')
     for type_field in type_def.fields:
+        if reserved_model_field(type_field.name):
+            raise CodeGenerationError("CGEN001", f"Reserved Pydantic field: {type_def.name}.{type_field.name}")
         declaration = f"    {type_field.name}: {_python_type(type_field.type_ref)}"
         if type_field.has_default:
             declaration += f" = {_python_literal(type_field.default)}"

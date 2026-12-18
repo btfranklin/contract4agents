@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import keyword
 import re
 from collections.abc import Mapping
 from datetime import datetime
 
 from jsonschema import Draft202012Validator, FormatChecker
+from pydantic import BaseModel
 
 _DATETIME_PATTERN = re.compile(
     r"\A(?P<year>[0-9]{4})-(?P<month>[0-9]{2})-(?P<day>[0-9]{2})"
@@ -96,3 +98,8 @@ __all__ = [
     "parse_portable_datetime",
     "validate_portable_json_schema",
 ]
+
+
+def reserved_model_field(name: str) -> bool:
+    """Reject private attributes and names owned by Python or Pydantic."""
+    return name.startswith("_") or keyword.iskeyword(name) or hasattr(BaseModel, name)

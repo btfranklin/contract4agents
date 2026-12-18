@@ -416,3 +416,17 @@ def _portable_ir(*, reverse: bool = False) -> CanonicalIR:
     )
     types = (incident, address) if reverse else (address, incident)
     return CanonicalIR.create(types=types)
+
+
+@pytest.mark.parametrize("name", ["model_config", "_id", "model_dump"])
+def test_reserved_python_fields_fail_before_model_construction(name: str) -> None:
+    from contract4agents.materialization import MaterializationError
+    from contract4agents.materialization._types import build_pydantic_types
+
+    field = TypeFieldIR(name, parse_type_ref("string"))
+    ir = CanonicalIR.create(types=(TypeIR(semantic_id("type", "Result"), "Result", (field,)),))
+    assert name in generate_typescript_types(ir)
+    with pytest.raises(CodeGenerationError, match=f"Result.{name}"):
+        generate_pydantic_models(ir)
+    with pytest.raises(MaterializationError, match=f"Result.{name}"):
+        build_pydantic_types(ir)
