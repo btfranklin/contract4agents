@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
 
 import pytest
@@ -29,6 +29,7 @@ from contract4agents.eval_campaigns import (
 )
 from contract4agents.ir import (
     EvalIR,
+    FrozenMap,
     semantic_id,
 )
 from contract4agents.tracing import TraceConformanceError
@@ -113,6 +114,29 @@ def _write_eval_data(
         )
     )
     return FileEvalProvider.load(path)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("required", "expected"), [(True, "violated"), (False, "passed")])
+async def test_only_required_control_violations_change_the_verdict(
+    tmp_path: Path, required: bool, expected: str
+) -> None:
+    ir = campaign_ir(missing_judge=True)
+    output_id = semantic_id("control", "SupportAgent", "output_conformance")
+    controls = dict(ir.controls)
+    controls[output_id] = replace(controls[output_id], required=required)
+    ir = replace(ir, controls=FrozenMap(controls))
+    events = _event_data()
+    events[-1]["event_type"] = "output.schema_failed"
+    provider = _write_eval_data(
+        tmp_path / "eval-data.json",
+        trials=[{"output": {"status": "ok", "message": "Published"}, "events": events}],
+    )
+
+    result = await run_campaign(planned_system(ir, campaign_plan(ir)), provider, CampaignConfig("controls"))
+    trial = result.cases[0].trials[0]
+    assert next(control for control in trial.controls if control.control_id == str(output_id)).status == "violated"
+    assert trial.status == expected
 
 
 @pytest.mark.asyncio

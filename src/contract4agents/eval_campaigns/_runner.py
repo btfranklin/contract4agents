@@ -205,20 +205,19 @@ def assess_finalized_evidence(
         )
         for expression in case.expectations
     )
-    case_control_ids = {control.id for control in ir.controls.values() if control.agent_id == case.agent_id}
+    case_controls = {
+        str(control.id): control for control in ir.controls.values() if control.agent_id == case.agent_id
+    }
     controls = tuple(
         result
         for result in assess_controls(system, evidence.trace, closure=evidence.closure)
-        if SemanticId.parse(result.control_id) in case_control_ids
+        if result.control_id in case_controls
     )
     qualities = tuple(
         _quality_result(quality_id, ir, judge_outcomes.get(quality_id)) for quality_id in case.quality_ids
     )
-    required_control_ids = {
-        str(control.id) for control in ir.controls.values() if control.agent_id == case.agent_id and control.required
-    }
     statuses = [result.status for result in expectations]
-    statuses.extend(result.status for result in controls if result.control_id in required_control_ids)
+    statuses.extend(result.status for result in controls if case_controls[result.control_id].required)
     statuses.extend(result.status for result in qualities)
     if "violated" in statuses:
         status: AssuranceStatus = "violated"
