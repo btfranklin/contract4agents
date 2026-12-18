@@ -246,6 +246,10 @@ def assemble_assurance_bundle(
     if eval_results is None:
         diagnostics.append(BundleDiagnostic("BUNDLE003", "Eval evidence is missing.", "eval-results.json"))
         eval_results = {"campaigns": [], "status": "unverified"}
+    else:
+        diagnostics.extend(
+            _eval_diagnostics(eval_results, expected_digest, plan.plan_digest, plan.target, plan.profile)
+        )
     if provenance is None:
         diagnostics.append(BundleDiagnostic("BUNDLE004", "Provenance evidence is missing.", "provenance.json"))
         provenance = {"sources": [], "status": "unverified"}
@@ -360,9 +364,45 @@ def _missing_configuration_properties(
     return tuple(sorted(missing))
 
 
+def _eval_diagnostics(
+    results: object, contract_digest: str, plan_digest: str, target: str, profile: str
+) -> list[BundleDiagnostic]:
+    expected = {"contract_digest": contract_digest, "plan_digest": plan_digest, "target": target, "profile": profile}
+    reports = [results]
+    if isinstance(results, dict) and "campaigns" in results:
+        if not isinstance(results["campaigns"], list):
+            return [BundleDiagnostic("BUNDLE020", "Invalid eval campaign list.", "eval-results.json")]
+        reports = list(results["campaigns"])
+        if expected.keys() & results.keys() or "campaign_id" in results:
+            reports.append(results)
+    diagnostics = []
+    for index, report in enumerate(reports):
+        invalid = [key for key, value in expected.items() if not isinstance(report, dict) or report.get(key) != value]
+        if invalid:
+            message = f"Eval report {index} has missing or incompatible {', '.join(invalid)}."
+            diagnostics.append(BundleDiagnostic("BUNDLE020", message, "eval-results.json"))
+    return diagnostics
+
+
 def verify_assurance_bundle(bundle: AssuranceBundle) -> tuple[BundleDiagnostic, ...]:
     """Verify every attested digest and internal contract/plan identity."""
 
+    integrity = _verify_manifest(bundle)
+    if integrity:
+        return integrity
+    try:
+        plan = json.loads(bundle.files["materialization-plan.json"])
+        results = json.loads(bundle.files["eval-results.json"])
+        if not isinstance(plan, dict) or not all(isinstance(plan.get(k), str) for k in ("target", "profile")):
+            raise ValueError("Invalid plan")
+    except (KeyError, ValueError):
+        return (BundleDiagnostic("BUNDLE020", "Cannot establish eval report identity."),)
+    return tuple(_eval_diagnostics(
+        results, bundle.contract_digest, bundle.plan_digest, plan["target"], plan["profile"]
+    ))
+
+
+def _verify_manifest(bundle: AssuranceBundle) -> tuple[BundleDiagnostic, ...]:
     diagnostics: list[BundleDiagnostic] = []
     raw_attestation = bundle.files.get("attestation.json")
     if raw_attestation is None:
@@ -410,7 +450,7 @@ def _check_destination(root: Path, names: set[str]) -> None:
     if not isinstance(manifest, dict) or manifest.get("bundle_version") != BUNDLE_VERSION:
         raise ValueError(error)
     existing = AssuranceBundle(manifest.get("contract_digest", ""), manifest.get("plan_digest", ""), files)
-    if verify_assurance_bundle(existing):
+    if _verify_manifest(existing):
         raise ValueError(error)
 
 

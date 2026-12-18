@@ -326,3 +326,27 @@ def test_bundle_replacement_preserves_unowned_files_and_recovers_on_failure(
     (root / "summary.html").write_text("edited")
     with pytest.raises(ValueError, match="modified"):
         write_assurance_bundle(bundle, root)
+
+
+@pytest.mark.parametrize("key", ["profile", "target", "plan_digest", "contract_digest", "missing", "valid"])
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_eval_report_identity_is_checked_even_when_hashes_match(key: str, wrapped: bool) -> None:
+    system = plan_project(Path("examples/incident-command"), target="openai", profile="test")
+    plan = system.plan
+    report = dict(contract_digest=plan.contract_digest, plan_digest=plan.plan_digest,
+                  target=plan.target, profile=plan.profile)
+    if key == "missing":
+        report.pop("plan_digest")
+    elif key != "valid":
+        report[key] = "other"
+    bundle = assemble_assurance_bundle(
+        system, normalized_trace_jsonl=None, control_results=None, provenance=None,
+        eval_results={"campaigns": [report]} if wrapped else report,
+    )
+    if key == "valid":
+        assert verify_assurance_bundle(bundle) == ()
+        assert "BUNDLE020" not in {item.code for item in bundle.diagnostics}
+        return
+    assert not bundle.complete
+    assert "BUNDLE020" in {item.code for item in bundle.diagnostics}
+    assert [item.code for item in verify_assurance_bundle(bundle)] == ["BUNDLE020"]
