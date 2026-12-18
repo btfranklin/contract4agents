@@ -7,7 +7,16 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
-from contract4agents.ir import CanonicalIR, EnumIR, SemanticId, TypeIR, format_type_ref
+from contract4agents.ir import (
+    CanonicalIR,
+    EnumIR,
+    NullableTypeRef,
+    ParameterIR,
+    SemanticId,
+    TypeFieldIR,
+    TypeIR,
+    format_type_ref,
+)
 from contract4agents.planning import MaterializationPlan
 
 DiffArea = Literal[
@@ -239,41 +248,31 @@ def _diff_agents(before: CanonicalIR, after: CanonicalIR) -> list[SemanticDiffEn
                         new_type,
                     )
                 )
-            if (old_parameter.required, old_parameter.has_default) != (
-                new_parameter.required,
-                new_parameter.has_default,
-            ):
-                made_required = new_parameter.required and not old_parameter.required
-                entries.append(
-                    _entry(
-                        "schema",
-                        "changed",
-                        "breaking" if made_required else "review",
-                        parameter_id,
-                        "Agent input requirement changed.",
-                        {
-                            "has_default": old_parameter.has_default,
-                            "required": old_parameter.required,
-                        },
-                        {
-                            "has_default": new_parameter.has_default,
-                            "required": new_parameter.required,
-                        },
-                    )
-                )
-            elif old_parameter.has_default and old_parameter.default != new_parameter.default:
-                entries.append(
-                    _entry(
-                        "schema",
-                        "changed",
-                        "review",
-                        parameter_id,
-                        "Agent input default changed.",
-                        old_parameter.default,
-                        new_parameter.default,
-                    )
-                )
+            entries.extend(_diff_defaults(parameter_id, "Agent input", old_parameter, new_parameter))
     return entries
+
+
+def _required(value: ParameterIR | TypeFieldIR) -> bool:
+    if isinstance(value, ParameterIR):
+        return value.required
+    return not value.has_default and not isinstance(value.type_ref, NullableTypeRef)
+
+
+def _diff_defaults(
+    identifier: str, label: str, old: ParameterIR | TypeFieldIR, new: ParameterIR | TypeFieldIR
+) -> list[SemanticDiffEntry]:
+    if (_required(old), old.has_default) != (_required(new), new.has_default):
+        return [_entry(
+            "schema", "changed", "breaking" if _required(new) else "review", identifier,
+            f"{label} requirement changed.",
+            {"has_default": old.has_default, "required": _required(old)},
+            {"has_default": new.has_default, "required": _required(new)},
+        )]
+    if old.has_default and old.default != new.default:
+        return [_entry(
+            "schema", "changed", "review", identifier, f"{label} default changed.", old.default, new.default
+        )]
+    return []
 
 
 def semantic_diff(
@@ -450,7 +449,7 @@ def _diff_types(before: CanonicalIR, after: CanonicalIR) -> list[SemanticDiffEnt
             new_field = new_fields.get(name)
             field_id = f"{identifier}:{name}"
             if old_field is None and new_field is not None:
-                breaking = not new_field.has_default and not format_type_ref(new_field.type_ref).endswith("?")
+                breaking = _required(new_field)
                 entries.append(
                     _entry(
                         "schema",
@@ -463,6 +462,7 @@ def _diff_types(before: CanonicalIR, after: CanonicalIR) -> list[SemanticDiffEnt
             elif old_field is not None and new_field is None:
                 entries.append(_entry("schema", "removed", "breaking", field_id, "Schema field removed."))
             elif old_field is not None and new_field is not None:
+                entries.extend(_diff_defaults(field_id, "Schema field", old_field, new_field))
                 old_type = format_type_ref(old_field.type_ref)
                 new_type = format_type_ref(new_field.type_ref)
                 if old_type != new_type:
@@ -571,6 +571,13 @@ def _diff_controls(before: CanonicalIR, after: CanonicalIR) -> list[SemanticDiff
             )
             continue
         assert old is not None and new is not None
+        for attribute in ("condition", "requirement", "assessment", "severity", "expected_evidence"):
+            previous, current = getattr(old, attribute), getattr(new, attribute)
+            if previous != current:
+                entries.append(_entry(
+                    "enforcement", "changed", "security_critical" if old.required else "review",
+                    identifier, f"Control {attribute} changed.", previous, current,
+                ))
         if old.required != new.required:
             entries.append(
                 _entry(
@@ -595,6 +602,21 @@ def _diff_controls(before: CanonicalIR, after: CanonicalIR) -> list[SemanticDiff
                     list(new.audience),
                 )
             )
+    for identifier in sorted(set(before.operational_controls) | set(after.operational_controls), key=str):
+        prior = before.operational_controls.get(identifier)
+        updated = after.operational_controls.get(identifier)
+        if prior is None:
+            entries.append(_entry("enforcement", "added", "review", identifier, "Operational control added."))
+        elif updated is None:
+            entries.append(_entry("enforcement", "removed", "review", identifier, "Operational control removed."))
+        else:
+            for attribute in ("requirement", "window", "severity", "audience"):
+                previous, current = getattr(prior, attribute), getattr(updated, attribute)
+                if previous != current:
+                    entries.append(_entry(
+                        "audience" if attribute == "audience" else "enforcement", "changed", "review",
+                        identifier, f"Operational control {attribute} changed.", previous, current,
+                    ))
     return entries
 
 

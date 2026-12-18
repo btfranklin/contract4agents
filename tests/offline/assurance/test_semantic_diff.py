@@ -346,3 +346,37 @@ def test_diff_detects_grant_execution_and_isolation_changes() -> None:
     assert {c.area for c in diff.changes} == {"capability_access", "isolation"}
     assert diff.has_breaking_changes
     assert json.loads(diff.to_json())["contract_changes"][0]["after"] == "provider_hosted"
+
+
+def test_record_defaults_affect_compatibility() -> None:
+    def contract(default: int | None) -> CanonicalIR:
+        field = TypeFieldIR("count", parse_type_ref("integer"), default is not None, default)
+        return CanonicalIR.create(types=(TypeIR(semantic_id("type", "Result"), "Result", (field,)),))
+
+    assert semantic_diff(contract(3), contract(None)).has_breaking_changes
+    assert not semantic_diff(contract(None), contract(3)).has_breaking_changes
+    change, = diff_contracts(contract(3), contract(4))
+    assert (change.before, change.after, change.impact) == (3, 4, "review")
+
+
+def test_control_predicates_and_operational_budgets_are_compared() -> None:
+    from contract4agents.ir import OperationalControlIR
+
+    agent = semantic_id("agent", "Worker")
+    control = ControlIR(
+        semantic_id("control", "Worker", "safe"), "safe", agent, "high", True, ("host",), "runtime",
+        condition="input.enabled", requirement="trace.agent_called(Analyst)",
+    )
+    budget = OperationalControlIR(
+        semantic_id("operational", "Worker", "latency"), "latency", agent, "high", "trace.duration < 60s"
+    )
+    before = CanonicalIR.create(controls=(control,), operational_controls=(budget,))
+    after = CanonicalIR.create(
+        controls=(replace(control, condition=None, requirement="trace.agent_called(Other)"),),
+        operational_controls=(replace(budget, requirement="trace.duration < 600s"),),
+    )
+    changes = diff_contracts(before, after)
+    assert {(item.before, item.after) for item in changes} == {
+        (control.condition, None), (control.requirement, "trace.agent_called(Other)"),
+        (budget.requirement, "trace.duration < 600s"),
+    }
