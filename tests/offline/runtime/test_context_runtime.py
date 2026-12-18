@@ -138,11 +138,20 @@ async def test_context_runtime_enforces_thread_cache_and_records_provider_failur
     first = await result.resolve_context_for_agent(
         child, {"request": {"value": "ok"}}, run_id="run-1", thread_id="thread-1"
     )
+    cast(_ContextRecord, first["current"].value).value = "changed"
+    result.complete_run("run-1")
     second = await result.resolve_context_for_agent(
         child, {"request": {"value": "ok"}}, run_id="run-2", thread_id="thread-1"
     )
     assert first["current"].from_cache is False
     assert second["current"].from_cache is True
+    assert cast(_ContextRecord, second["current"].value).value == "ok"
+    assert second["current"].rendered == first["current"].rendered
+    cast(_ContextRecord, second["current"].value).value = "changed again"
+    cached = await result.resolve_context_for_agent(
+        child, {"request": {"value": "ok"}}, run_id="run-2", thread_id="thread-1"
+    )
+    assert cast(_ContextRecord, cached["current"].value).value == "ok"
     result.complete_thread("thread-1")
     third = await result.resolve_context_for_agent(
         child, {"request": {"value": "ok"}}, run_id="run-3", thread_id="thread-1"
@@ -234,6 +243,7 @@ async def test_context_runtime_uses_single_flight_and_requires_inactive_completi
 
     release.set()
     first, second = await asyncio.gather(first_task, second_task)
+    assert first["current"].value is not second["current"].value
     assert first["current"].from_cache is False
     assert second["current"].from_cache is True
     assert calls == 1

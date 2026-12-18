@@ -6,7 +6,8 @@ import asyncio
 import json
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass
+from copy import deepcopy
+from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import partial
 from typing import TYPE_CHECKING
@@ -197,15 +198,7 @@ class ContextRuntime:
         cache_key = (cache_owner, str(context_id), argument_key)
         cached = cache.get(cache_key) if cache is not None else None
         if cached is not None:
-            result = ResolvedContextValue(
-                cached.context_id,
-                cached.agent_id,
-                cached.origin,
-                cached.origin_id,
-                cached.value,
-                cached.rendered,
-                True,
-            )
+            result = replace(cached, value=deepcopy(cached.value), from_cache=True)
             self._emit(result, run_id, thread_id, cache_scope, render, sensitivity)
             return result
 
@@ -238,15 +231,7 @@ class ContextRuntime:
             self._in_flight[in_flight_key] = task
             task.add_done_callback(partial(self._finish_resolution, in_flight_key))
         resolved = await asyncio.shield(task)
-        result = ResolvedContextValue(
-            resolved.context_id,
-            resolved.agent_id,
-            resolved.origin,
-            resolved.origin_id,
-            resolved.value,
-            resolved.rendered,
-            reused,
-        )
+        result = replace(resolved, value=deepcopy(resolved.value), from_cache=reused)
         self._emit(result, run_id, thread_id, cache_scope, render, sensitivity)
         return result
 
