@@ -429,3 +429,54 @@ async def test_shared_failure_is_recorded_for_each_run(tmp_path: Path) -> None:
     failures = [event for event in sink.events if event.event_type == "datasource.failed"]
     assert sorted(event.context.run_id for event in failures) == ["A", "B"]
     assert all(event.data == {"error_type": "ValueError"} for event in failures)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scope", ["run", "thread"])
+async def test_cancelled_owner_can_complete_without_late_cache_writes(tmp_path: Path, scope: str) -> None:
+    write_project(tmp_path, datasource_cache=scope)
+    system = materialize(
+        tmp_path, target="openai", profile="test", provider=OpenAIMaterializationProvider(FakeOpenAISDK())
+    )
+    context = system.graph.context
+    started, release, finished = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    calls = 0
+
+    async def current(query: str) -> dict[str, str]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            started.set()
+            await release.wait()
+            finished.set()
+            return {"value": "old"}
+        return {"value": "new"}
+
+    implementations = dict(context.implementations)
+    implementations[semantic_id("datasource", "records.current")] = current
+    runtime = ContextRuntime(context.ir, context.plan, FrozenMap(implementations), context.output_types)
+
+    async def resolve() -> str:
+        values = await runtime._resolve_agent(
+            semantic_id("agent", "Child"), {"request": {"value": "same"}}, run_id="run", thread_id="thread"
+        )
+        return cast(_ContextRecord, values["current"].value).value
+
+    async def host() -> None:
+        try:
+            await resolve()
+        finally:
+            runtime.complete_run("run")
+            runtime.complete_thread("thread")
+
+    task = asyncio.create_task(host())
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert await resolve() == "new"
+    release.set()
+    await asyncio.wait_for(finished.wait(), timeout=2)
+    await asyncio.sleep(0)
+    assert await resolve() == "new"
+    assert calls == 2

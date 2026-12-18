@@ -150,8 +150,9 @@ value across runs only when each resolution receives the same explicit
 `thread_id`. If `thread_id` is absent, the runtime uses `run_id`, and the thread
 cache does not extend beyond that run identity.
 
-Completion is idempotent, but it fails while a matching context resolution is
-active. This prevents cleanup from racing with a provider result. A host can use
+Completion is idempotent and fails while another caller is still waiting for a
+matching resolution. If all callers cancel, completion detaches the outstanding
+provider work and discards its eventual result. A host can use
 this ownership pattern:
 
 ```python

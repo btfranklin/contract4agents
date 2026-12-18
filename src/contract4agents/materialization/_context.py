@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from collections import Counter
 from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass, replace
@@ -67,6 +68,8 @@ class ContextRuntime:
         self._run_cache: dict[tuple[str, str, str], ResolvedContextValue] = {}
         self._thread_cache: dict[tuple[str, str, str], ResolvedContextValue] = {}
         self._in_flight: dict[tuple[str, str, str, str], asyncio.Task[ResolvedContextValue]] = {}
+        self._waiters: Counter[asyncio.Task[ResolvedContextValue]] = Counter()
+        self._retired: set[asyncio.Task[ResolvedContextValue]] = set()
         self._event_counter = 0
 
     def _build_host_boundaries(self) -> dict[SemanticId, HostCallableBoundary]:
@@ -213,7 +216,13 @@ class ContextRuntime:
                     task = asyncio.create_task(self._resolve_provider(context_id, arguments, boundary, render))
                     self._in_flight[in_flight_key] = task
                     task.add_done_callback(partial(self._finish_resolution, in_flight_key))
-                resolved = await asyncio.shield(task)
+                self._waiters[task] += 1
+                try:
+                    resolved = await asyncio.shield(task)
+                finally:
+                    self._waiters[task] -= 1
+                    if not self._waiters[task]:
+                        del self._waiters[task]
                 result = replace(resolved, value=deepcopy(resolved.value), from_cache=reused)
         except Exception as exc:
             self._emit_failure(context_id, context.agent_id, context.origin_id, run_id, thread_id, exc)
@@ -252,18 +261,26 @@ class ContextRuntime:
         key: tuple[str, str, str, str],
         task: asyncio.Task[ResolvedContextValue],
     ) -> None:
-        if not task.cancelled() and task.exception() is None:
+        self._retired.discard(task)
+        succeeded = not task.cancelled() and task.exception() is None
+        if self._in_flight.get(key) is not task:
+            return
+        del self._in_flight[key]
+        if succeeded:
             cache = self._cache(key[0])
             if cache is not None:
                 cache[(key[1], key[2], key[3])] = task.result()
-        if self._in_flight.get(key) is task:
-            del self._in_flight[key]
 
     def _complete_scope(self, scope: str, owner: str) -> None:
         if not owner.strip():
             raise ValueError(f"{scope}_id must be non-empty")
-        if any(key[0] == scope and key[1] == owner for key in self._in_flight):
+        keys = [key for key in self._in_flight if key[:2] == (scope, owner)]
+        if any(self._waiters[self._in_flight[key]] for key in keys):
             raise RuntimeError(f"Cannot complete {scope} `{owner}` while context resolution is active")
+        # Keep abandoned work alive until its callback consumes the outcome.
+        # Detaching it prevents late results from repopulating a completed scope.
+        for key in keys:
+            self._retired.add(self._in_flight.pop(key))
         if scope == "run":
             self._run_cache = {
                 key: value for key, value in self._run_cache.items() if key[0] != owner
