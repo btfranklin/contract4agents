@@ -1,0 +1,98 @@
+"""Publish a staged compiler generation, retaining the previous one through verification."""
+
+from __future__ import annotations
+
+import tempfile
+from pathlib import Path
+
+from contract4agents.compiler._ownership import (
+    MANAGED_ARTIFACT_DIRS,
+    MANIFEST,
+    Inventory,
+    inspect_output,
+    unsafe,
+)
+from contract4agents.diagnostics import ContractError, Diagnostic
+
+RECOVERY_PREFIX = ".compiler-recovery-"
+
+
+def _move(source: Path, destination: Path) -> None:
+    if destination.exists() or destination.is_symlink():
+        unsafe(destination, "unexpected entry appeared during publication")
+    source.rename(destination)
+
+
+def _require_snapshot(root: Path, expected: Inventory) -> None:
+    if inspect_output(root) != expected:
+        unsafe(root, "contents changed during compiler publication")
+
+
+def publish(root: Path, files: dict[str, bytes], expected: Inventory, existing: Inventory) -> None:
+    root.mkdir(parents=True, exist_ok=True)
+    for entry in root.iterdir():
+        if entry.name.startswith(RECOVERY_PREFIX):
+            unsafe(entry, "unresolved compiler recovery directory")
+    with tempfile.TemporaryDirectory(prefix=".compiler-stage-", dir=root) as temporary:
+        staged = Path(temporary)
+        for name, data in files.items():
+            path = staged / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        assert expected.manifest is not None
+        (staged / MANIFEST).write_bytes(expected.manifest)
+        _require_snapshot(staged, expected)
+        _require_snapshot(root, existing)
+        _install(root, staged, expected, existing)
+
+
+def _install(root: Path, staged: Path, expected: Inventory, existing: Inventory) -> None:
+    # A backup must outlive staging if restoration fails. Withdraw the old manifest
+    # first and install the new one last so readers can detect an incomplete build.
+    backup = Path(tempfile.mkdtemp(prefix=RECOVERY_PREFIX, dir=root))
+    saved: list[str] = []
+    installed: list[str] = []
+    try:
+        for name in (MANIFEST, *MANAGED_ARTIFACT_DIRS):
+            if (root / name).exists():
+                _move(root / name, backup / name)
+                saved.append(name)
+        _require_snapshot(backup, existing)
+        for name in (*MANAGED_ARTIFACT_DIRS, MANIFEST):
+            if (staged / name).exists():
+                _move(staged / name, root / name)
+                installed.append(name)
+        _require_snapshot(root, expected)
+    except BaseException:
+        try:
+            for name in reversed(installed):
+                _move(root / name, staged / name)
+            for name in reversed(saved):
+                _move(backup / name, root / name)
+            # A file edited after its directory went live is no longer disposable.
+            try:
+                _require_snapshot(staged, expected)
+            except (ContractError, OSError):
+                _move(staged, backup / "unpublished")
+                raise
+            backup.rmdir()
+        except BaseException as rollback:
+            raise ContractError([
+                Diagnostic(
+                    "COMPILE004",
+                    f"Compiler rollback incomplete. Recovery directory: `{backup}`",
+                    hint="Preserve the output and recovery directories for manual restoration.",
+                )
+            ]) from rollback
+        raise
+    # Remove only the verified files. Unexpected additions must survive cleanup.
+    _require_snapshot(backup, existing)
+    for relative in existing.files:
+        (backup / relative).unlink()
+    if existing.manifest is not None:
+        (backup / MANIFEST).unlink()
+    for directory in ("docs/agents", *MANAGED_ARTIFACT_DIRS):
+        path = backup / directory
+        if path.exists():
+            path.rmdir()
+    backup.rmdir()

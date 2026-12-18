@@ -132,3 +132,93 @@ def test_manifest_cannot_claim_unmanaged_paths(tmp_path: Path, entry: str) -> No
     with pytest.raises(ContractError, match="invalid compiler manifest entry"):
         compile_project(source, root)
     assert _snapshot(root) == before
+
+
+@pytest.mark.parametrize("failed", ["ir", "schemas", "instructions", "docs", "compiler-manifest.json"])
+def test_publication_failure_restores_complete_generation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failed: str
+) -> None:
+    source = _project(tmp_path / "source")
+    root = tmp_path / "out"
+    compile_project(source, root)
+    (root / "plan.json").write_text("adjacent")
+    before = _snapshot(root)
+    rename = Path.rename
+
+    def fail_install(self: Path, target: Path) -> Path:
+        if self.parent.name.startswith(".compiler-stage-") and target == root / failed:
+            raise OSError("injected failure")
+        return rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", fail_install)
+    with pytest.raises(OSError, match="injected failure"):
+        compile_project(_project(source, "Next"), root)
+    assert _snapshot(root) == before
+    assert not list(root.glob(".compiler-*"))
+
+
+def test_failed_rollback_preserves_backups_and_blocks_republication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = _project(tmp_path / "source")
+    root = tmp_path / "out"
+    compile_project(source, root)
+    before = _snapshot(root)
+    rename = Path.rename
+
+    def fail_install_and_restore(self: Path, target: Path) -> Path:
+        if target == root / "schemas":
+            raise OSError("injected failure")
+        return rename(self, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "rename", fail_install_and_restore)
+        with pytest.raises(ContractError, match="COMPILE004") as error:
+            compile_project(_project(source, "Next"), root)
+    backup, = root.glob(".compiler-recovery-*")
+    assert str(backup) in str(error.value)
+    for path, data in before.items():
+        location = root / path if (root / path).exists() else backup / path
+        assert location.read_bytes() == data
+    remaining = _snapshot(root)
+    with pytest.raises(ContractError):
+        compile_project(source, root)
+    assert _snapshot(root) == remaining
+
+
+def test_staging_failure_preserves_previous_generation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = _project(tmp_path / "source")
+    root = tmp_path / "out"
+    compile_project(source, root)
+    before = _snapshot(root)
+
+    def fail_write(self: Path, data: bytes) -> int:
+        raise OSError("no space")
+
+    monkeypatch.setattr(Path, "write_bytes", fail_write)
+    with pytest.raises(OSError, match="no space"):
+        compile_project(_project(source, "Next"), root)
+    assert _snapshot(root) == before
+
+
+def test_edits_during_publication_are_retained_on_verification_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = _project(tmp_path / "source")
+    root = tmp_path / "out"
+    compile_project(source, root)
+    before = _snapshot(root)
+    rename = Path.rename
+
+    def edit_published_document(self: Path, target: Path) -> Path:
+        result = rename(self, target)
+        if self.parent.name.startswith(".compiler-stage-") and target == root / "docs":
+            (target / "notes.md").write_text("new work")
+        return result
+
+    monkeypatch.setattr(Path, "rename", edit_published_document)
+    with pytest.raises(ContractError, match="COMPILE004"):
+        compile_project(_project(source, "Next"), root)
+    backup, = root.glob(".compiler-recovery-*")
+    assert (backup / "unpublished/docs/notes.md").read_text() == "new work"
+    assert all((root / path).read_bytes() == data for path, data in before.items())

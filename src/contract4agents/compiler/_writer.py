@@ -1,10 +1,8 @@
-"""Atomic artifact writing and freshness checking for the compiler."""
+"""Recoverable artifact writing and freshness checking for the compiler."""
 
 from __future__ import annotations
 
 import json
-import shutil
-import tempfile
 from pathlib import Path
 
 from contract4agents.ast import ContractProject
@@ -16,6 +14,7 @@ from contract4agents.compiler._ownership import (
     inspect_output,
     unsafe,
 )
+from contract4agents.compiler._publication import publish
 from contract4agents.diagnostics import ContractError, Diagnostic
 from contract4agents.ir import canonical_ir_data
 from contract4agents.output_paths import validate_output_dir
@@ -68,25 +67,7 @@ def _write_project_artifacts(
         return
 
     existing.require_owned(output_dir, expected.files)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    temporary_root = Path(tempfile.mkdtemp(prefix=".contract4agents-", dir=output_dir))
-    try:
-        for path, source in files.items():
-            temporary = temporary_root / path
-            temporary.parent.mkdir(parents=True, exist_ok=True)
-            temporary.write_bytes(source)
-        assert expected.manifest is not None
-        (temporary_root / MANIFEST).write_bytes(expected.manifest)
-        for directory in MANAGED_ARTIFACT_DIRS:
-            current = output_dir / directory
-            replacement = temporary_root / directory
-            if current.exists():
-                shutil.rmtree(current)
-            if replacement.exists():
-                shutil.move(str(replacement), str(current))
-        (temporary_root / MANIFEST).replace(output_dir / MANIFEST)
-    finally:
-        shutil.rmtree(temporary_root, ignore_errors=True)
+    publish(output_dir, files, expected, existing)
 
 
 def _artifact_files(artifacts: CompilerArtifacts) -> dict[str, bytes]:
