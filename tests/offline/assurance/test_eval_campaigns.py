@@ -32,7 +32,7 @@ from contract4agents.ir import (
     FrozenMap,
     semantic_id,
 )
-from contract4agents.tracing import TraceConformanceError
+from contract4agents.tracing import ProviderUsageEvidence, TraceConformanceError
 from tests.support.assurance import campaign_ir, campaign_plan, planned_system
 
 
@@ -479,3 +479,35 @@ async def test_replay_cannot_infer_non_invocation_from_orphan_completion(tmp_pat
     trial = result.cases[0].trials[0]
     assert trial.status == "unverified"
     assert trial.controls[0].status == "unverified"
+
+
+@pytest.mark.asyncio
+async def test_usage_tokens_preserve_cost_and_latency_for_thresholds_and_baselines(tmp_path: Path) -> None:
+    ir = campaign_ir(missing_judge=True)
+    usage = ProviderUsageEvidence(
+        scope="attempt", coverage="complete", aggregation_identity="one", aggregation_basis="one call",
+        provenance="fixture", request_count=1, input_tokens=10, output_tokens=5, total_tokens=15,
+        agent_id=semantic_id("agent", "SupportAgent"), attempt_id="attempt-1",
+    )
+    events = [*_event_data(), {"event_type": "provider.usage.reported", "data": {"evidence": usage.to_dict()}}]
+    output = {"status": "ok", "message": "done"}
+    provider = _write_eval_data(tmp_path / "data.json", trials=[
+        {"output": output, "events": _event_data(), "metrics": {"latency_ms": 100, "cost_usd": 0.01}},
+        {"output": output, "events": events, "metrics": {"latency_ms": 900, "cost_usd": 0.09}},
+    ])
+    config = CampaignConfig(
+        "usage", trial_count=2,
+        thresholds=CampaignThresholds(max_mean_latency_ms=250, max_mean_cost_usd=0.025),
+        baseline=BaselineSnapshot("baseline", 1, 0, 250, 0.025),
+        baseline_tolerance=BaselineTolerance(max_latency_increase_ratio=0, max_cost_increase_ratio=0),
+    )
+    result = await run_campaign(planned_system(ir, campaign_plan(ir)), provider, config)
+    metrics = result.summary.metrics
+    assert metrics.latency_ms.count == metrics.cost_usd.count == 2
+    assert metrics.latency_ms.mean == 500
+    assert metrics.cost_usd.mean == 0.05
+    assert metrics.total_tokens.mean == 15
+    assert [item.status for item in result.threshold_results] == ["violated", "violated"]
+    assert {item.name for item in result.regression_results if item.status == "violated"} == {
+        "baseline.mean_latency_ms", "baseline.mean_cost_usd",
+    }

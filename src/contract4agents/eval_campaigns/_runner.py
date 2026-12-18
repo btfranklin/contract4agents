@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 
 from contract4agents.assurance import AssessorIdentity, AssuranceStatus, assess_controls
 from contract4agents.eval_campaigns._expectations import assess_expectation
@@ -410,7 +411,7 @@ def _comparison(name: str, actual: float | None, operator: str, target: float) -
 
 
 def _derive_usage_metrics(evidence: FinalizedTrialEvidence) -> TrialMetrics:
-    """Use complete provider usage only when the provider did not supply metrics."""
+    """Fill absent token counts from complete usage without replacing explicit metrics."""
 
     explicit = evidence.metrics
     if explicit.input_tokens is not None or explicit.output_tokens is not None:
@@ -428,7 +429,7 @@ def _derive_usage_metrics(evidence: FinalizedTrialEvidence) -> TrialMetrics:
             return explicit
         values.append(usage)
     derived = TrialMetrics.from_provider_usage(tuple(values))
-    return derived if derived.input_tokens is not None else explicit
+    return replace(explicit, input_tokens=derived.input_tokens, output_tokens=derived.output_tokens)
 
 
 __all__ = ["assess_finalized_evidence", "run_campaign"]
