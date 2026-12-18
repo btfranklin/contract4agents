@@ -394,3 +394,38 @@ async def test_implicit_thread_cache_is_owned_by_run(tmp_path: Path) -> None:
     assert await cached("Z", "X")
     system.complete_thread("X")
     assert not await cached("W", "X")
+
+
+@pytest.mark.asyncio
+async def test_shared_failure_is_recorded_for_each_run(tmp_path: Path) -> None:
+    write_project(tmp_path, datasource_cache="thread")
+    system = materialize(
+        tmp_path, target="openai", profile="test", provider=OpenAIMaterializationProvider(FakeOpenAISDK())
+    )
+    context = system.graph.context
+    sink = RecordingNormalizedTraceSink()
+    calls = 0
+
+    async def current(query: str) -> dict[str, str]:
+        nonlocal calls
+        calls += 1
+        await asyncio.sleep(0)
+        raise ValueError("unavailable")
+
+    implementations = dict(context.implementations)
+    implementations[semantic_id("datasource", "records.current")] = current
+    runtime = ContextRuntime(
+        context.ir, context.plan, FrozenMap(implementations), context.output_types, trace_sink=sink
+    )
+
+    async def resolve(run: str) -> None:
+        with pytest.raises(ContextResolutionError):
+            await runtime._resolve_agent(
+                semantic_id("agent", "Child"), {"request": {"value": "same"}}, run_id=run, thread_id="shared"
+            )
+
+    await asyncio.gather(resolve("A"), resolve("B"))
+    assert calls == 1
+    failures = [event for event in sink.events if event.event_type == "datasource.failed"]
+    assert sorted(event.context.run_id for event in failures) == ["A", "B"]
+    assert all(event.data == {"error_type": "ValueError"} for event in failures)

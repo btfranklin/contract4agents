@@ -202,36 +202,25 @@ class ContextRuntime:
             self._emit(result, run_id, thread_id, cache_scope, render, sensitivity)
             return result
 
-        if cache is None:
-            result = await self._resolve_provider(
+        try:
+            if cache is None:
+                result = await self._resolve_provider(context_id, arguments, boundary, render)
+            else:
+                in_flight_key = (cache_scope, *cache_key)
+                task = self._in_flight.get(in_flight_key)
+                reused = task is not None
+                if task is None:
+                    task = asyncio.create_task(self._resolve_provider(context_id, arguments, boundary, render))
+                    self._in_flight[in_flight_key] = task
+                    task.add_done_callback(partial(self._finish_resolution, in_flight_key))
+                resolved = await asyncio.shield(task)
+                result = replace(resolved, value=deepcopy(resolved.value), from_cache=reused)
+        except Exception as exc:
+            self._emit_failure(context_id, context.agent_id, context.origin_id, run_id, thread_id, exc)
+            raise ContextResolutionError(
                 context_id,
-                arguments,
-                boundary,
-                run_id,
-                thread_id,
-                render,
-            )
-            self._emit(result, run_id, thread_id, cache_scope, render, sensitivity)
-            return result
-
-        in_flight_key = (cache_scope, *cache_key)
-        task = self._in_flight.get(in_flight_key)
-        reused = task is not None
-        if task is None:
-            task = asyncio.create_task(
-                self._resolve_provider(
-                    context_id,
-                    arguments,
-                    boundary,
-                    run_id,
-                    thread_id,
-                    render,
-                )
-            )
-            self._in_flight[in_flight_key] = task
-            task.add_done_callback(partial(self._finish_resolution, in_flight_key))
-        resolved = await asyncio.shield(task)
-        result = replace(resolved, value=deepcopy(resolved.value), from_cache=reused)
+                f"provider resolution or output validation failed ({type(exc).__name__})",
+            ) from exc
         self._emit(result, run_id, thread_id, cache_scope, render, sensitivity)
         return result
 
@@ -240,22 +229,13 @@ class ContextRuntime:
         context_id: SemanticId,
         arguments: Mapping[str, object],
         boundary: HostCallableBoundary,
-        run_id: str,
-        thread_id: str,
         render: str,
     ) -> ResolvedContextValue:
         context = self.ir.contexts[context_id]
         if context.origin_id is None:
             raise ContextResolutionError(context_id, "context origin is not resolved")
         origin_id = context.origin_id
-        try:
-            value = (await boundary.invoke_validated(arguments)).validated_value
-        except Exception as exc:
-            self._emit_failure(context_id, context.agent_id, origin_id, run_id, thread_id, exc)
-            raise ContextResolutionError(
-                context_id,
-                f"provider resolution or output validation failed ({type(exc).__name__})",
-            ) from exc
+        value = (await boundary.invoke_validated(arguments)).validated_value
         result = ResolvedContextValue(
             context_id,
             context.agent_id,
