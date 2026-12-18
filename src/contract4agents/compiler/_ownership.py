@@ -19,7 +19,13 @@ _NAMED = re.compile(r"(?:schemas/[A-Za-z_]\w*\.json|(?:instructions|docs/agents)
 
 
 def unsafe(path: Path, reason: str) -> NoReturn:
-    raise ContractError([Diagnostic("COMPILE002", f"Unsafe compiler destination `{path}`: {reason}")])
+    raise ContractError([
+        Diagnostic(
+            "COMPILE002",
+            f"Unsafe compiler destination `{path}`: {reason}",
+            hint="Preserve existing files. Choose a new, empty output directory and compare the builds.",
+        )
+    ])
 
 
 def _managed(name: str) -> bool:
@@ -58,7 +64,10 @@ class Inventory:
     def require_owned(self, root: Path, expected: dict[str, str]) -> None:
         if self.manifest is None:
             if self.files and self.files != expected:
-                unsafe(root, "untracked files differ from the current compiler output")
+                mismatch = next(
+                    (name for name in sorted(self.files) if self.files[name] != expected.get(name)), MANIFEST
+                )
+                unsafe(root / mismatch, "untracked build does not exactly match the current compiler output")
             return
         recorded = _read_manifest(root / MANIFEST, self.manifest)
         for name, digest in self.files.items():

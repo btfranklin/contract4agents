@@ -41,8 +41,12 @@ Options:
 - `--check`: write nothing and fail if managed artifacts are stale.
 
 Managed output includes canonical IR and digest, JSON Schemas, audience-safe
-instructions, and generated reviewer docs.
-`COMPILE001` reports stale files; `COMPILE002` reports an unsafe destination.
+instructions, generated reviewer docs, and `compiler-manifest.json`.
+`COMPILE001` reports stale output. `COMPILE002` rejects unsafe destinations,
+including locally modified or unrecognized files. `COMPILE004` identifies
+recovery material that needs inspection. `COMPILE005` means the destination is
+locked. See [compiler ownership and recovery](../compiler/compiler-outputs.md#ownership-and-migration)
+before refreshing an older or interrupted build.
 
 ## `generate [ROOT]`
 

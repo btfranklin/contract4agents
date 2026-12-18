@@ -203,8 +203,9 @@ def test_staging_failure_preserves_previous_generation(tmp_path: Path, monkeypat
     assert _snapshot(root) == before
 
 
+@pytest.mark.parametrize("fail_restore", [False, True])
 def test_edits_during_publication_are_retained_on_verification_failure(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fail_restore: bool
 ) -> None:
     source = _project(tmp_path / "source")
     root = tmp_path / "out"
@@ -213,6 +214,8 @@ def test_edits_during_publication_are_retained_on_verification_failure(
     rename = Path.rename
 
     def edit_published_document(self: Path, target: Path) -> Path:
+        if fail_restore and self.parent.name.startswith(".compiler-recovery-") and target == root / "schemas":
+            raise OSError("cannot restore schema directory")
         result = rename(self, target)
         if self.parent.name.startswith(".compiler-stage-") and target == root / "docs":
             (target / "notes.md").write_text("new work")
@@ -223,7 +226,9 @@ def test_edits_during_publication_are_retained_on_verification_failure(
         compile_project(_project(source, "Next"), root)
     backup, = root.glob(".compiler-recovery-*")
     assert (backup / "unpublished/docs/notes.md").read_text() == "new work"
-    assert all((root / path).read_bytes() == data for path, data in before.items())
+    for path, data in before.items():
+        location = root / path if (root / path).exists() else backup / path
+        assert location.read_bytes() == data
 
 
 def test_competing_process_cannot_publish_mid_replacement(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -265,3 +270,47 @@ def test_existing_lock_is_never_taken_over(tmp_path: Path, check: bool) -> None:
     with pytest.raises(ContractError, match="COMPILE005"):
         compile_project(source, root, check=check)
     assert list(root.iterdir()) == [lock]
+
+
+@pytest.mark.parametrize("name", ["docs/summary.md", "docs/notes.md", "compiler-manifest.json"])
+def test_check_never_recommends_overwriting_unverified_files(tmp_path: Path, name: str) -> None:
+    source = _project(tmp_path / "source")
+    root = tmp_path / "out"
+    compile_project(source, root)
+    (root / name).write_bytes(b"unrelated\xff")
+    before = _snapshot(root)
+    result = CliRunner().invoke(main, ["compile", str(source), "--out", str(root), "--check"])
+    assert result.exit_code != 0
+    assert "COMPILE001" in result.output and name in result.output
+    assert "Preserve existing files" in result.output
+    assert "without --check" not in result.output
+    assert _snapshot(root) == before
+
+
+def test_check_is_read_only_for_new_and_legacy_destinations(tmp_path: Path) -> None:
+    source = _project(tmp_path / "source")
+    root = tmp_path / "out"
+    with pytest.raises(ContractError, match="COMPILE001"):
+        compile_project(source, root, check=True)
+    assert not root.exists()
+    compile_project(source, root)
+    (root / "compiler-manifest.json").unlink()
+    before = _snapshot(root)
+    with pytest.raises(ContractError, match="create the ownership manifest"):
+        compile_project(source, root, check=True)
+    assert _snapshot(root) == before
+
+
+@pytest.mark.parametrize("check", [True, False])
+def test_interrupted_publication_requires_review_even_if_files_match(tmp_path: Path, check: bool) -> None:
+    source = _project(tmp_path / "source")
+    root = tmp_path / "out"
+    compile_project(source, root)
+    backup = root / ".compiler-recovery-test"
+    backup.mkdir()
+    (backup / "notes").write_text("recover")
+    before = _snapshot(root)
+    with pytest.raises(ContractError, match="COMPILE004") as error:
+        compile_project(source, root, check=check)
+    assert str(backup) in str(error.value)
+    assert _snapshot(root) == before

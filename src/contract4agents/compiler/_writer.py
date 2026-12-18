@@ -10,11 +10,12 @@ from contract4agents.compiler._compiler import CompilerArtifacts
 from contract4agents.compiler._ownership import (
     MANAGED_ARTIFACT_DIRS,
     MANIFEST,
+    Inventory,
     expected_inventory,
     inspect_output,
     unsafe,
 )
-from contract4agents.compiler._publication import publication_lock, publish, require_idle
+from contract4agents.compiler._publication import publication_lock, publish, require_idle, require_recovered
 from contract4agents.diagnostics import ContractError, Diagnostic
 from contract4agents.ir import canonical_ir_data
 from contract4agents.output_paths import validate_output_dir
@@ -49,29 +50,42 @@ def _write_project_artifacts(
     expected = expected_inventory(files)
     if check:
         require_idle(output_dir)
+        require_recovered(output_dir)
         existing = inspect_output(output_dir)
         require_idle(output_dir)
-        stale = sorted(name for name in existing.files.keys() | expected.files.keys()
-                       if existing.files.get(name) != expected.files.get(name))
-        if existing.manifest != expected.manifest:
-            stale.append(MANIFEST)
-        if stale:
-            raise ContractError(
-                [
-                    Diagnostic(
-                        "COMPILE001",
-                        "Generated artifacts are stale",
-                        hint="Rerun compile without --check.\nStale files:\n"
-                        + "\n".join(str(path) for path in stale[:10]),
-                    )
-                ]
-            )
+        _check_freshness(output_dir, existing, expected)
         return
 
     with publication_lock(output_dir):
+        require_recovered(output_dir)
         existing = inspect_output(output_dir)
         existing.require_owned(output_dir, expected.files)
         publish(output_dir, files, expected, existing)
+
+
+def _check_freshness(root: Path, existing: Inventory, expected: Inventory) -> None:
+    if existing == expected:
+        return
+    stale = sorted(
+        name for name in existing.files.keys() | expected.files.keys()
+        if existing.files.get(name) != expected.files.get(name)
+    )
+    if existing.manifest != expected.manifest:
+        stale.append(MANIFEST)
+    try:
+        existing.require_owned(root, expected.files)
+    except ContractError as exc:
+        problem = exc.diagnostics[0]
+        hint = f"{problem.message}. {problem.hint}"
+    else:
+        hint = "Rerun compile without --check to refresh verified artifacts or create the ownership manifest."
+    raise ContractError([
+        Diagnostic(
+            "COMPILE001",
+            "Generated artifacts are stale",
+            hint=hint + "\nStale files:\n" + "\n".join(stale[:10]),
+        )
+    ])
 
 
 def _artifact_files(artifacts: CompilerArtifacts) -> dict[str, bytes]:

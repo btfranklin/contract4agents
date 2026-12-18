@@ -108,6 +108,10 @@ def compile_cmd(root: Path, output_dir: Path, check_mode: bool) -> None:
         click.echo("Contract4Agents compile passed")
     except ContractError as exc:
         _print_contract_error(exc)
+    except OSError as exc:
+        raise click.ClickException(
+            f"Compiler I/O failure: {exc}. Inspect the output for recovery directories before retrying."
+        ) from exc
 
 
 @main.command("generate")

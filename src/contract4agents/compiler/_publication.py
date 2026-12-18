@@ -30,6 +30,20 @@ def _busy(path: Path) -> ContractError:
     ])
 
 
+def require_recovered(root: Path) -> None:
+    if not root.exists():
+        return
+    for entry in root.iterdir():
+        if entry.name.startswith(RECOVERY_PREFIX):
+            raise ContractError([
+                Diagnostic(
+                    "COMPILE004",
+                    f"Unresolved compiler recovery directory `{entry}`",
+                    hint="Preserve the output and recovery directories. Inspect both before restoring files.",
+                )
+            ])
+
+
 def require_idle(root: Path) -> None:
     lock = root / _LOCK
     if lock.exists() or lock.is_symlink():
@@ -64,9 +78,6 @@ def _require_snapshot(root: Path, expected: Inventory) -> None:
 
 
 def publish(root: Path, files: dict[str, bytes], expected: Inventory, existing: Inventory) -> None:
-    for entry in root.iterdir():
-        if entry.name.startswith(RECOVERY_PREFIX):
-            unsafe(entry, "unresolved compiler recovery directory")
     with tempfile.TemporaryDirectory(prefix=".compiler-stage-", dir=root) as temporary:
         staged = Path(temporary)
         for name, data in files.items():
@@ -99,16 +110,19 @@ def _install(root: Path, staged: Path, expected: Inventory, existing: Inventory)
         _require_snapshot(root, expected)
     except BaseException:
         try:
+            # Never return published paths to disposable staging. They may
+            # contain new edits even if a subsequent restore also fails.
+            unpublished = backup / "unpublished"
+            unpublished.mkdir()
             for name in reversed(installed):
-                _move(root / name, staged / name)
+                _move(root / name, unpublished / name)
             for name in reversed(saved):
                 _move(backup / name, root / name)
-            # A file edited after its directory went live is no longer disposable.
-            try:
-                _require_snapshot(staged, expected)
-            except (ContractError, OSError):
-                _move(staged, backup / "unpublished")
-                raise
+            partial = Inventory(
+                {k: v for k, v in expected.files.items() if k.split("/", 1)[0] in installed},
+                expected.manifest if MANIFEST in installed else None,
+            )
+            _remove_verified(unpublished, partial)
             backup.rmdir()
         except BaseException as rollback:
             raise ContractError([
@@ -119,6 +133,10 @@ def _install(root: Path, staged: Path, expected: Inventory, existing: Inventory)
                 )
             ]) from rollback
         raise
+    _remove_verified(backup, existing)
+
+
+def _remove_verified(backup: Path, existing: Inventory) -> None:
     # Remove only the verified files. Unexpected additions must survive cleanup.
     _require_snapshot(backup, existing)
     for relative in existing.files:

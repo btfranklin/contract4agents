@@ -21,6 +21,7 @@ permissions, prompts, schemas, or implementation locators as source authority.
 The default output root is `.contract/build`:
 
 ```text
+compiler-manifest.json
 ir/
   contract.json
   contract-digest.txt
@@ -33,6 +34,9 @@ docs/
   agents/AgentName.md
 ```
 
+- `compiler-manifest.json` records the relative path and SHA-256 digest of
+  each compiler artifact. Version `1` covers the four managed directories.
+  Keep the manifest with the files if you commit or distribute the build.
 - `ir/contract.json` is the deterministic serialized semantic model.
 - `ir/contract-digest.txt` identifies the exact contract revision used by
   plans, traces, and assurance results.
@@ -61,9 +65,56 @@ pdm run contract4agents compile agent_contracts --out .contract/build
 pdm run contract4agents compile agent_contracts --out .contract/build --check
 ```
 
-`--check` reports `COMPILE001` when any managed file is missing, changed, or
-stale. A normal compile replaces only managed artifact directories and preserves
-adjacent outputs such as visualization or target plans.
+`--check` reads the output without creating files, directories, or a lock.
+It reports `COMPILE001` for a stale build, including a missing manifest. Follow
+the diagnostic to distinguish an ordinary refresh from files that need review.
+
+## Ownership and migration
+
+Use a dedicated output directory. Both `compile_project()` and
+`write_artifacts()` inspect all managed directories before replacement.
+`compile_project()` also checks the project root and discovered source paths.
+The writer leaves adjacent outputs such as visualization and target plans
+alone. Keep handwritten files outside `ir/`, `schemas/`, `instructions/`, and
+`docs/` under the output root.
+
+- A new or empty destination is ready to use.
+- An older build without a manifest can be adopted by running `compile` when
+  all managed files match the current generation byte for byte. If contracts
+  have changed since the old build, use a fresh destination instead.
+- A verified build can be refreshed. The compiler recreates missing artifacts
+  and removes obsolete files only when the remaining files match their recorded
+  digests.
+- `COMPILE002` means the destination is unsafe. Examples include modified or
+  unknown files, a malformed manifest, symbolic links at the output root or
+  inside managed directories, and paths that would replace source files.
+  Preserve the existing tree and compile into a new empty directory. Compare
+  the two builds and move any authored work to a safe location before retiring
+  the old build. Never edit the manifest to claim an unrelated file.
+
+## Publication and recovery
+
+One writer at a time can publish to a resolved output root. The compiler stages
+and verifies the new files, moves the previous generation into a recovery
+directory, installs the new manifest last, and verifies the result before
+removing the backup. A failed installation triggers rollback. Individual
+directories move separately, so readers should wait for the writer to finish
+and run `--check` before consuming a build.
+
+1. On `COMPILE005`, wait for the active writer to finish. If it was interrupted,
+   confirm that no writer is running before touching `.compiler-lock`. The
+   compiler never takes over an existing lock automatically.
+2. Preserve a copy of the whole output tree, including hidden directories.
+   An interrupted build can leave `.compiler-stage-*` or `.compiler-recovery-*`.
+   Remove a confirmed stale lock only if it is an empty directory.
+3. On `COMPILE004`, inspect both the output and the named recovery directory.
+   Some previous files may already have been restored. Check `unpublished/`
+   inside the backup for edits made during publication. Keep these files until
+   you have accounted for all local work.
+4. Compile to a new empty destination and run `--check` there. Restore any
+   needed local work outside its managed directories. If you must reuse the
+   original destination, move recovery material to a separate safe location
+   before retrying. A remaining recovery directory blocks both checks and writes.
 
 ## Generated Application Types
 
@@ -92,9 +143,6 @@ compiler JSON Schema. String lengths use Unicode code-point counts in all
 targets. Datetimes use the shared RFC 3339 subset with a literal `T` and a
 required `Z` or numeric offset; generated Python retains aware `datetime`
 objects, while generated TypeScript represents the lexical value as a string.
-
-Unsafe destinations report `COMPILE002`. The compiler refuses the project root,
-the current working directory, and obvious source-owned directories.
 
 ## Target Separation
 
