@@ -54,7 +54,7 @@ def _fixture(
         loaded.bindings,
         target=target,
         profile="test",
-        capabilities=registration.planner_capabilities(),
+        capabilities=registration.provider_factory().planner_capabilities(None),
         artifact_digests=artifact_digests(artifacts),
     )
     grant = next(
@@ -444,7 +444,7 @@ def test_strands_nested_delegate_invocations_share_one_host_attempt(
         loaded.bindings,
         target="strands",
         profile="test",
-        capabilities=registration.planner_capabilities(),
+        capabilities=registration.provider_factory().planner_capabilities(None),
         artifact_digests=artifact_digests(artifacts),
     )
     edge = next(iter(ir.composition.values()))

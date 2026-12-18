@@ -39,7 +39,7 @@ def test_core_planning_is_lazy_and_missing_adapter_extras_are_actionable() -> No
         for adapter in ("strands", "google_adk", "agentcore_harness"):
             registration = get_adapter_registration(adapter)
             assert registration is not None
-            assert registration.planner_capabilities().adapter == adapter
+            assert registration.provider_factory().planner_capabilities(None).adapter == adapter
 
         from contract4agents.materialization._harness_deployment import aws_client
         try:

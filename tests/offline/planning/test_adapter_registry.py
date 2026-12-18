@@ -17,16 +17,15 @@ from contract4agents.tracing import (
 )
 
 
-def test_builtin_adapter_registry_keeps_planning_and_default_provider_versions_aligned() -> None:
-    for adapter in ("openai", "strands", "google_adk", "agentcore_harness"):
+def test_builtin_providers_plan_for_their_registered_adapter() -> None:
+    for adapter in ("openai", "strands", "google_adk", "agentcore_harness", "metacognitron"):
         registration = get_adapter_registration(adapter)
         assert registration is not None
         provider = registration.provider_factory()
 
         assert registration.adapter == adapter
         assert provider.adapter == adapter
-        assert registration.planner_capabilities().adapter == adapter
-        assert registration.planner_capabilities().version == provider.planner_capabilities(None).version
+        assert provider.planner_capabilities(None).adapter == adapter
 
 
 def test_builtin_adapter_registry_does_not_claim_unknown_adapters() -> None:
