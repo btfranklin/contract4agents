@@ -361,3 +361,26 @@ async def test_context_runtime_retries_after_provider_cancellation(tmp_path: Pat
 
     assert cast(_ContextRecord, resolved["current"].value).value == "retry"
     assert calls == 2
+
+
+@pytest.mark.asyncio
+async def test_implicit_thread_cache_is_owned_by_run(tmp_path: Path) -> None:
+    write_project(tmp_path, datasource_cache="thread")
+    system = materialize(
+        tmp_path, target="openai", profile="test", provider=OpenAIMaterializationProvider(FakeOpenAISDK())
+    )
+
+    async def cached(run: str, thread: str | None = None) -> bool:
+        values = await system.resolve_context_for_agent(
+            system.agents["Child"], {"request": {"value": "ok"}}, run_id=run, thread_id=thread
+        )
+        return values["current"].from_cache
+
+    assert not await cached("X")
+    assert await cached("X")
+    assert not await cached("Y", "X")
+    system.complete_run("X")
+    assert not await cached("X")
+    assert await cached("Z", "X")
+    system.complete_thread("X")
+    assert not await cached("W", "X")

@@ -132,7 +132,7 @@ class ContextRuntime:
                 resolved_inputs,
                 resolved,
                 run_id=run_id,
-                thread_id=thread_id or run_id,
+                thread_id=thread_id,
             )
             resolved[value.context_id.parts[-1]] = value
         return FrozenMap(resolved)
@@ -154,7 +154,7 @@ class ContextRuntime:
         resolved_context: Mapping[str, ResolvedContextValue],
         *,
         run_id: str,
-        thread_id: str,
+        thread_id: str | None,
     ) -> ResolvedContextValue:
         context = self.ir.contexts[context_id]
         if context.origin_id is None or context.origin not in {"datasource", "external"}:
@@ -189,6 +189,9 @@ class ContextRuntime:
             sensitivity = self.ir.external_contexts[context.origin_id].sensitivity
 
         argument_key = json.dumps(_plain(arguments), ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+        if cache_scope == "thread" and not thread_id:
+            cache_scope = "run"
+        thread_id = thread_id or run_id
         cache = self._cache(cache_scope)
         cache_owner = thread_id if cache_scope == "thread" else run_id
         cache_key = (cache_owner, str(context_id), argument_key)
