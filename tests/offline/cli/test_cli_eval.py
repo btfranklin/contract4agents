@@ -3,12 +3,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import pytest
 from click.testing import CliRunner
 
-from contract4agents import PlannedSystem
 from contract4agents.cli import main
-from contract4agents.eval_campaigns import CampaignConfig, FileEvalProvider
 
 ROOT = Path(__file__).resolve().parents[3]
 EXAMPLE = ROOT / "examples" / "incident-command"
@@ -51,45 +48,9 @@ def test_cli_eval_removed_ambiguous_command_form() -> None:
     assert "No such command" in result.output
 
 
-def test_cli_eval_replay_identity_tracks_the_selected_named_profile(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_cli_eval_replay_identity_tracks_the_selected_named_profile(tmp_path: Path) -> None:
     runner = CliRunner()
     payloads: dict[str, dict[str, object]] = {}
-
-    async def fake_run_campaign(
-        system: PlannedSystem, provider: FileEvalProvider, config: CampaignConfig
-    ) -> object:
-        del provider
-        plan = system.plan
-
-        class FakeReport:
-            threshold_results = ()
-            regression_results = ()
-            summary = type(
-                "Summary",
-                (),
-                {
-                    "rates": type(
-                        "Rates",
-                        (),
-                        {"passed": 1, "violated": 0, "unverified": 0, "total": 1},
-                    )()
-                },
-            )()
-
-            def to_dict(self) -> dict[str, object]:
-                return {
-                    "campaign_id": config.campaign_id,
-                    "plan_digest": plan.plan_digest,
-                    "profile": plan.profile,
-                    "target": plan.target,
-                }
-
-        return FakeReport()
-
-    monkeypatch.setattr("contract4agents.cli.run_campaign", fake_run_campaign)
 
     for profile in ("test", "production"):
         output = tmp_path / f"{profile}.json"
