@@ -12,6 +12,7 @@ from contract4agents.planning import MaterializationPlan
 
 DiffArea = Literal[
     "capability_access",
+    "composition",
     "authorization",
     "approval",
     "isolation",
@@ -86,6 +87,7 @@ def diff_contracts(before: CanonicalIR, after: CanonicalIR) -> tuple[SemanticDif
     entries: list[SemanticDiffEntry] = []
     entries.extend(_diff_grants(before, after))
     entries.extend(_diff_agents(before, after))
+    entries.extend(_diff_composition(before, after))
     entries.extend(_diff_types(before, after))
     entries.extend(_diff_contexts(before, after))
     entries.extend(_diff_isolation(before, after))
@@ -345,6 +347,59 @@ def _diff_grants(before: CanonicalIR, after: CanonicalIR) -> list[SemanticDiffEn
                     new.authorization,
                 )
             )
+        if old.execution != new.execution:
+            entries.append(_entry(
+                "capability_access", "changed", "review", identifier,
+                "Grant execution boundary changed.", old.execution, new.execution,
+            ))
+        entries.extend(_diff_attachment(identifier, old.isolation_id, new.isolation_id))
+    return entries
+
+
+def _diff_attachment(
+    identifier: SemanticId, before: SemanticId | None, after: SemanticId | None
+) -> list[SemanticDiffEntry]:
+    if before == after:
+        return []
+    return [_entry(
+        "isolation", "changed", "security_critical" if before is not None else "review", identifier,
+        "Isolation profile assignment changed.",
+        str(before) if before else None, str(after) if after else None,
+    )]
+
+
+def _diff_composition(before: CanonicalIR, after: CanonicalIR) -> list[SemanticDiffEntry]:
+    entries: list[SemanticDiffEntry] = []
+    history_rank = {"none": 0, "summary": 1, "full": 2}
+    for identifier in sorted(set(before.composition) | set(after.composition), key=str):
+        old = before.composition.get(identifier)
+        new = after.composition.get(identifier)
+        if old is None:
+            entries.append(_entry("composition", "added", "security_critical", identifier, "Agent edge added."))
+            continue
+        if new is None:
+            entries.append(_entry("composition", "removed", "breaking", identifier, "Agent edge removed."))
+            continue
+        entries.extend(_diff_attachment(identifier, old.isolation_id, new.isolation_id))
+        if old.history != new.history:
+            expanded = history_rank[new.history] > history_rank[old.history]
+            entries.append(_entry(
+                "context_exposure", "changed", "security_critical" if expanded else "review", identifier,
+                "Composition history transfer changed.", old.history, new.history,
+            ))
+        for field, previous, current in (
+            ("source", str(old.source_agent_id), str(new.source_agent_id)),
+            ("target", str(old.target_agent_id), str(new.target_agent_id)),
+            ("mode", old.mode, new.mode),
+            ("input mappings", old.input_mappings, new.input_mappings),
+            ("description", old.description, new.description),
+            ("audience", old.audience, new.audience),
+        ):
+            if previous != current:
+                entries.append(_entry(
+                    "composition", "changed", "review" if field == "description" else "security_critical",
+                    identifier, f"Composition {field} changed.", previous, current,
+                ))
     return entries
 
 

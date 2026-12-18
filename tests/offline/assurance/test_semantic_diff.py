@@ -5,6 +5,7 @@ from dataclasses import replace
 
 import pytest
 
+from contract4agents import compile_project
 from contract4agents.assurance import (
     SemanticDiff,
     diff_contracts,
@@ -312,3 +313,36 @@ def test_contract_diff_classifies_enum_membership_changes() -> None:
         ("removed", "breaking", "type:Status:failed"),
         ("added", "review", "type:Status:follow_up"),
     ]
+
+
+def test_diff_detects_detached_isolation_and_expanded_history() -> None:
+    before = compile_project("examples/multi-lens-research").ir
+    edges = dict(before.composition)
+    key = semantic_id("edge", "map_evidence")
+    edges[key] = replace(edges[key], isolation_id=None)
+    detached = replace(before, composition=FrozenMap(edges))
+    diff = semantic_diff(before, detached)
+    assert diff.has_breaking_changes
+    assert [(c.area, c.semantic_id, c.after) for c in diff.changes] == [("isolation", str(key), None)]
+    edges[key] = replace(edges[key], history="full")
+    expanded = semantic_diff(detached, replace(before, composition=FrozenMap(edges)))
+    assert expanded.has_breaking_changes
+    assert expanded.changes[0].area == "context_exposure"
+    del edges[key]
+    removed = replace(before, composition=FrozenMap(edges))
+    assert semantic_diff(before, removed).changes[0].change == "removed"
+    assert semantic_diff(removed, before).changes[0].change == "added"
+
+
+def test_diff_detects_grant_execution_and_isolation_changes() -> None:
+    ir = campaign_ir()
+    grant = next(iter(ir.grants.values()))
+    isolated = replace(grant, isolation_id=semantic_id("isolation", "Sandbox"))
+    hosted = replace(grant, execution="provider_hosted")
+    diff = semantic_diff(
+        replace(ir, grants=FrozenMap({grant.id: isolated})),
+        replace(ir, grants=FrozenMap({grant.id: hosted})),
+    )
+    assert {c.area for c in diff.changes} == {"capability_access", "isolation"}
+    assert diff.has_breaking_changes
+    assert json.loads(diff.to_json())["contract_changes"][0]["after"] == "provider_hosted"
