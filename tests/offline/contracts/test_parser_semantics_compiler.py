@@ -375,3 +375,16 @@ def test_duplicate_agent_goal_is_rejected(tmp_path: Path) -> None:
     (tmp_path / "worker.contract").write_text('agent Worker() -> Result:\n    goal = "A"\n    goal = "B"\n')
     with pytest.raises(ContractError, match="Duplicate assignment for `goal`"):
         parse_project(tmp_path)
+
+
+@pytest.mark.parametrize("header, indent", [
+    ("composition task from Manager to Worker:", "    "),
+    ("agent Worker() -> Result:\n    use write:", "        "),
+])
+def test_unknown_policy_attribute_is_source_located(tmp_path: Path, header: str, indent: str) -> None:
+    (tmp_path / "worker.contract").write_text(f"{header}\n{indent}isolaton = Locked\n")
+    with pytest.raises(ContractError, match="isolaton") as error:
+        compile_project(tmp_path)
+    diagnostic = error.value.diagnostics[0]
+    assert diagnostic.code == "PARSE005"
+    assert diagnostic.span and diagnostic.span.line == len(header.splitlines()) + 1

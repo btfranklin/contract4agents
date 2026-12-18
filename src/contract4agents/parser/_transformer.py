@@ -149,7 +149,7 @@ class _ModuleTransformer(Transformer[Token, ContractModule]):
 
     def composition_def(self, items: list[object]) -> CompositionDef:
         name = _token(items[0])
-        attrs = _assignment_attrs(items[3:])
+        attrs = _assignment_attrs(items[3:], {"mode", "description", "history", "isolation"})
         mappings = _mapping_attrs(items[3:])
         return CompositionDef(
             name=str(name),
@@ -281,7 +281,7 @@ class _ModuleTransformer(Transformer[Token, ContractModule]):
 
     def grant_stmt(self, items: list[object]) -> GrantDef:
         name = _token(items[0])
-        attrs = _assignment_attrs(items[1:])
+        attrs = _assignment_attrs(items[1:], {"availability", "authorization", "execution", "isolation"})
         return GrantDef(
             capability=str(name),
             availability=_optional_unquoted(attrs.get("availability")),
@@ -480,8 +480,12 @@ def _record_key(seen: dict[str, SourceSpan], key: str, span: SourceSpan) -> None
     seen[key] = span
 
 
-def _assignment_attrs(items: Sequence[object]) -> dict[str, str | list[str]]:
-    return {item.key: item.value for item in _assignment_items(items)}
+def _assignment_attrs(items: Sequence[object], allowed: set[str] | None = None) -> dict[str, str | list[str]]:
+    assignments = _assignment_items(items)
+    for item in assignments:
+        if allowed is not None and item.key not in allowed:
+            raise ContractError([Diagnostic("PARSE005", f"Unknown attribute `{item.key}`", span=item.span)])
+    return {item.key: item.value for item in assignments}
 
 
 def _source_attribute(assignment: _Assignment) -> SourceAttribute:
