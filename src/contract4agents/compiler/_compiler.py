@@ -28,7 +28,6 @@ from contract4agents.ir import (
     format_type_ref,
     semantic_id,
 )
-from contract4agents.output_paths import validate_output_dir
 from contract4agents.parser import parse_project
 
 
@@ -63,10 +62,9 @@ def compile_project(
     project = parse_project(root)
     artifacts = build_artifacts(build_canonical_ir(project))
     if output_dir is not None:
-        output_path = validate_output_dir(project.root, output_dir, artifact_label="compiler artifacts")
-        from contract4agents.compiler._writer import write_artifacts
+        from contract4agents.compiler._writer import _write_project_artifacts
 
-        write_artifacts(artifacts, output_path, check=check)
+        _write_project_artifacts(artifacts, Path(output_dir), project=project, check=check)
     return artifacts
 
 
