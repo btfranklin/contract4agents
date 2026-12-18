@@ -82,7 +82,7 @@ def _assess_control(
     if control.derived_from is not None and control.derived_from.kind == "grant":
         grant = ir.grants.get(control.derived_from)
         if grant is not None and grant.authorization == "approval_required":
-            return _assess_approval(control, grant.id, grant.capability_id, trace, trace_evidence)
+            return _assess_approval(control, grant.id, trace, trace_evidence)
     if control.name == "output_conformance":
         return _assess_output(control, trace, trace_evidence)
     explicit = _explicit_result(relevant)
@@ -107,23 +107,25 @@ def _assess_control(
 def _assess_approval(
     control: ControlIR,
     grant_id: SemanticId,
-    capability_id: SemanticId,
     trace: NormalizedTrace,
     trace_evidence: TraceEvidenceAssessment,
 ) -> ControlResult:
-    events = tuple(
-        event
-        for event in trace.events
-        if event.semantic.grant_id == grant_id or event.semantic.capability_id == capability_id
-    )
+    events = tuple(event for event in trace.events if event.semantic.grant_id == grant_id)
     starts = [event for event in events if event.event_type == "tool.started"]
     approvals = [
         event for event in events if event.event_type == "approval.completed" and event.data.get("approved") is True
     ]
     if starts and not approvals:
         return _result(control, "violated", "The capability started without recorded approval.", events)
+    start_keys = tuple(_approval_invocation_key(event) for event in starts)
+    start_identities = {key for key in start_keys if key is not None}
+    if any(
+        event.event_type in {"tool.completed", "tool.failed"}
+        and _approval_invocation_key(event) not in start_identities
+        for event in events
+    ):
+        return _result(control, "unverified", "A terminal tool event has no matching start.", events)
     if starts and approvals:
-        start_keys = tuple(_approval_invocation_key(event) for event in starts)
         if any(key is None for key in start_keys):
             return _result(
                 control,
@@ -132,7 +134,7 @@ def _assess_approval(
                 events,
             )
         resolved_start_keys = tuple(key for key in start_keys if key is not None)
-        if len(set(resolved_start_keys)) != len(resolved_start_keys):
+        if len(start_identities) != len(resolved_start_keys):
             return _result(
                 control,
                 "unverified",

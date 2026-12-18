@@ -450,3 +450,32 @@ def test_file_provider_rejects_removed_generic_inputs_field(tmp_path: Path) -> N
 
     with pytest.raises(EvalProviderError, match="unsupported fields: `inputs`"):
         FileEvalProvider.load(path)
+
+
+@pytest.mark.asyncio
+async def test_replay_rejects_approval_for_another_grant(tmp_path: Path) -> None:
+    ir = campaign_ir(missing_judge=True)
+    events = _event_data()
+    events[1]["semantic"] = {
+        "agent_id": "agent:SupportAgent",
+        "capability_id": "tool:status.publish",
+        "grant_id": "grant:Other:status.publish",
+    }
+    provider = _write_eval_data(
+        tmp_path / "data.json", trials=[{"output": {"status": "ok", "message": "done"}, "events": events}]
+    )
+    with pytest.raises(TraceConformanceError, match="TRC008"):
+        await run_campaign(planned_system(ir, campaign_plan(ir)), provider, CampaignConfig("other-grant"))
+
+
+@pytest.mark.asyncio
+async def test_replay_cannot_infer_non_invocation_from_orphan_completion(tmp_path: Path) -> None:
+    ir = campaign_ir(missing_judge=True)
+    events = [event for event in _event_data() if event["event_type"] != "tool.started"]
+    provider = _write_eval_data(
+        tmp_path / "data.json", trials=[{"output": {"status": "ok", "message": "done"}, "events": events}]
+    )
+    result = await run_campaign(planned_system(ir, campaign_plan(ir)), provider, CampaignConfig("orphan"))
+    trial = result.cases[0].trials[0]
+    assert trial.status == "unverified"
+    assert trial.controls[0].status == "unverified"

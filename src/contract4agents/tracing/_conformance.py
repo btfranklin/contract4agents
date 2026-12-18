@@ -76,7 +76,7 @@ def validate_trace_conformance(
                     event.semantic.agent_id,
                 )
             )
-        if event.event_type.startswith("tool."):
+        if event.event_type.startswith(("tool.", "approval.")):
             _validate_tool_event(event, ir, plan, issues)
     if issues:
         raise TraceConformanceError(tuple(issues))
