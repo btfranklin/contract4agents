@@ -36,6 +36,7 @@ from contract4agents.ast import (
     ToolDef,
     TypeDef,
 )
+from contract4agents.diagnostics import ContractError, Diagnostic
 from contract4agents.parser._values import clean_list_item, split_csv, split_default, unquote
 
 
@@ -219,15 +220,12 @@ class _ModuleTransformer(Transformer[Token, ContractModule]):
         agent_parts = _agent_parts(items)
         grants: list[GrantDef] = []
         context: list[ContextRequirement] = []
-        source_attributes: list[SourceAttribute] = []
+        attributes = _source_attributes(agent_parts.body)
         for item in agent_parts.body:
             if isinstance(item, GrantDef):
                 grants.append(item)
             elif isinstance(item, ContextRequirement):
                 context.append(item)
-            elif isinstance(item, _Assignment):
-                source_attributes.append(_source_attribute(item))
-        attributes = {item.name: item for item in source_attributes}
         return AgentDef(
             str(agent_parts.name),
             agent_parts.params,
@@ -345,10 +343,12 @@ class _ModuleTransformer(Transformer[Token, ContractModule]):
         name = _token(items[0])
         agent = str(items[1])
         givens: dict[str, str] = {}
+        seen: dict[str, SourceSpan] = {}
         expects: list[str] = []
         semantic: list[str] = []
         for item in _eval_statements(items[2:]):
             if item.kind == "given" and item.key:
+                _record_key(seen, item.key, item.span)
                 givens[item.key] = item.value
             elif item.value.startswith(("semantic(", "quality(")):
                 semantic.append(item.value)
@@ -360,10 +360,12 @@ class _ModuleTransformer(Transformer[Token, ContractModule]):
         return [item for item in items if isinstance(item, _EvalStatement)]
 
     def given_stmt(self, items: list[object]) -> _EvalStatement:
-        return _EvalStatement("given", str(items[0]), str(items[1]).strip())
+        name = _token(items[0])
+        return _EvalStatement("given", str(name), str(items[1]).strip(), _span(self.path, name))
 
     def expect_stmt(self, items: list[object]) -> _EvalStatement:
-        return _EvalStatement("expect", "", str(items[0]).strip())
+        value = _token(items[0])
+        return _EvalStatement("expect", "", str(value).strip(), _span(self.path, value))
 
     def run_spec_def(self, items: list[object]) -> RunSpecDef:
         name = _token(items[0])
@@ -418,10 +420,11 @@ class _EvalStatement:
     kind: Literal["given", "expect"]
     key: str
     value: str
+    span: SourceSpan
 
 
 def _agent_parts(items: list[object]) -> _AgentParts:
-    payload = _agent_payload_items(items)
+    payload = _block_items(items)
     name = _token(payload[0])
     cursor = 1
     params: list[FieldDef] = []
@@ -457,13 +460,24 @@ def _type_fields(items: Sequence[object]) -> list[FieldDef]:
 
 
 def _assignment_items(items: Sequence[object]) -> list[_Assignment]:
-    assignments: list[_Assignment] = []
-    for item in items:
-        if isinstance(item, list):
-            assignments.extend(_assignment_items(item))
-        elif isinstance(item, _Assignment):
-            assignments.append(item)
+    assignments = [item for item in _block_items(items) if isinstance(item, _Assignment)]
+    seen: dict[str, SourceSpan] = {}
+    for assignment in assignments:
+        _record_key(seen, assignment.key, assignment.span)
     return assignments
+
+
+def _record_key(seen: dict[str, SourceSpan], key: str, span: SourceSpan) -> None:
+    if key in seen:
+        raise ContractError([
+            Diagnostic(
+                "PARSE004",
+                f"Duplicate assignment for `{key}`",
+                span=span,
+                hint=f"First assigned at {seen[key].display()}",
+            )
+        ])
+    seen[key] = span
 
 
 def _assignment_attrs(items: Sequence[object]) -> dict[str, str | list[str]]:
@@ -482,19 +496,19 @@ def _source_attributes(items: Sequence[object]) -> dict[str, SourceAttribute]:
 
 def _mapping_attrs(items: Sequence[object]) -> dict[str, str]:
     mappings: dict[str, str] = {}
-    for item in items:
-        if isinstance(item, list):
-            mappings.update(_mapping_attrs(item))
-        elif isinstance(item, _Mapping):
+    seen: dict[str, SourceSpan] = {}
+    for item in _block_items(items):
+        if isinstance(item, _Mapping):
+            _record_key(seen, item.key, item.span)
             mappings[item.key] = item.value
     return mappings
 
 
-def _agent_payload_items(items: Sequence[object]) -> list[object]:
+def _block_items(items: Sequence[object]) -> list[object]:
     result: list[object] = []
     for item in items:
         if isinstance(item, list) and not _is_field_list(item):
-            result.extend(_agent_payload_items(item))
+            result.extend(_block_items(item))
         else:
             result.append(item)
     return result

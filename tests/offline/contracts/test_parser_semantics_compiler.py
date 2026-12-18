@@ -354,3 +354,24 @@ def test_compile_rejects_output_inside_source_root(tmp_path: Path) -> None:
         compile_project(tmp_path, tmp_path / "types" / "build")
 
     assert caught.value.diagnostics[0].code == "COMPILE002"
+
+
+@pytest.mark.parametrize("first, second", [("approval_required", "preapproved"), ("preapproved", "approval_required")])
+def test_duplicate_authorization_reports_both_assignments(tmp_path: Path, first: str, second: str) -> None:
+    (tmp_path / "worker.contract").write_text(f"""agent Worker() -> Result:
+    use write:
+        authorization = {first}
+        authorization = {second}
+    goal = "Write."
+""")
+    with pytest.raises(ContractError, match="PARSE004") as error:
+        compile_project(tmp_path)
+    diagnostic = error.value.diagnostics[0]
+    assert diagnostic.span is not None and diagnostic.span.line == 4
+    assert diagnostic.hint and "worker.contract:3:" in diagnostic.hint
+
+
+def test_duplicate_agent_goal_is_rejected(tmp_path: Path) -> None:
+    (tmp_path / "worker.contract").write_text('agent Worker() -> Result:\n    goal = "A"\n    goal = "B"\n')
+    with pytest.raises(ContractError, match="Duplicate assignment for `goal`"):
+        parse_project(tmp_path)
