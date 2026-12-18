@@ -333,3 +333,13 @@ def _evaluated_trace() -> tuple[NormalizedTrace, TraceClosureEvidence]:
     assert trace is not None
     assert closure is not None
     return trace, closure
+
+
+def test_assure_refuses_source_output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    result = CliRunner().invoke(
+        main, ["assure", str(EXAMPLE), "--target", "openai", "--profile", "test", "--out", "src/reports"]
+    )
+    assert result.exit_code != 0
+    assert "COMPILE002" in result.output
+    assert not Path("src").exists()

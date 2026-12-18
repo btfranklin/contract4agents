@@ -525,8 +525,13 @@ def assure_cmd(
             else None
         ),
     )
-    destination = output_dir if output_dir.is_absolute() else Path.cwd() / output_dir
-    write_assurance_bundle(bundle, destination)
+    try:
+        destination = validate_output_dir(root, output_dir, artifact_label="assurance bundle")
+        write_assurance_bundle(bundle, output_dir)
+    except ContractError as exc:
+        _print_contract_error(exc)
+    except (ValueError, OSError) as exc:
+        raise click.ClickException(str(exc)) from exc
     click.echo(f"Assurance bundle written to {destination}")
     for diagnostic in bundle.diagnostics:
         click.echo(f"UNVERIFIED {diagnostic.code}: {diagnostic.message}")

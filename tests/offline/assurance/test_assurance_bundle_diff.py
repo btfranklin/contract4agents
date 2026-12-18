@@ -292,3 +292,37 @@ def _control_results(ir: CanonicalIR) -> tuple[ControlResult, ...]:
         )
         for control in ir.controls.values()
     )
+
+
+def test_bundle_replacement_preserves_unowned_files_and_recovers_on_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system = plan_project("examples/incident-command", target="openai", profile="test")
+    bundle = assemble_assurance_bundle(
+        system, normalized_trace_jsonl=None, control_results=None, eval_results=None, provenance=None
+    )
+    root = tmp_path / "bundle"
+    root.mkdir()
+    note = root / "notes.txt"
+    note.write_text("keep")
+    with pytest.raises(ValueError, match="Refusing"):
+        write_assurance_bundle(bundle, root)
+    assert note.read_text() == "keep"
+    note.unlink()
+    write_assurance_bundle(bundle, root)
+    write_assurance_bundle(bundle, root)
+    rename = Path.rename
+
+    def fail_publish(self: Path, target: Path) -> Path:
+        if self.name == "new":
+            raise OSError("publication failed")
+        return rename(self, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "rename", fail_publish)
+        with pytest.raises(OSError, match="publication failed"):
+            write_assurance_bundle(bundle, root)
+    assert {p.name: p.read_text() for p in root.iterdir()} == dict(bundle.files)
+    (root / "summary.html").write_text("edited")
+    with pytest.raises(ValueError, match="modified"):
+        write_assurance_bundle(bundle, root)

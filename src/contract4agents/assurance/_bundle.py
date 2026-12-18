@@ -15,6 +15,7 @@ from contract4agents.assurance._operational import OperationalControlResult
 from contract4agents.assurance._run_specs import RunSpecResult, RunSpecSelection
 from contract4agents.ir import CanonicalIR, FrozenMap, canonical_ir_data, contract_digest
 from contract4agents.materialization import GraphValidationEvidence
+from contract4agents.output_paths import validate_output_dir
 from contract4agents.planning import MaterializationPlan, PlannedSystem, materialization_plan_data
 from contract4agents.tracing import (
     TRACE_CLOSURE_MANIFEST_VERSION,
@@ -393,22 +394,60 @@ def verify_assurance_bundle(bundle: AssuranceBundle) -> tuple[BundleDiagnostic, 
     return tuple(diagnostics)
 
 
-def write_assurance_bundle(bundle: AssuranceBundle, output_dir: Path | str) -> tuple[Path, ...]:
-    """Replace a bundle directory atomically enough for local review workflows."""
+def _check_destination(root: Path, names: set[str]) -> None:
+    if not root.exists():
+        return
+    if not root.is_dir():
+        raise ValueError(f"Not a bundle directory: {root}")
+    entries = list(root.iterdir())
+    if not entries:
+        return
+    error = f"Refusing to replace unrelated or modified files in {root}"
+    if {path.name for path in entries} != names or any(p.is_symlink() or not p.is_file() for p in entries):
+        raise ValueError(error)
+    files = FrozenMap((p.name, p.read_text(encoding="utf-8")) for p in entries)
+    manifest = json.loads(files["attestation.json"])
+    if not isinstance(manifest, dict) or manifest.get("bundle_version") != BUNDLE_VERSION:
+        raise ValueError(error)
+    existing = AssuranceBundle(manifest.get("contract_digest", ""), manifest.get("plan_digest", ""), files)
+    if verify_assurance_bundle(existing):
+        raise ValueError(error)
 
-    root = Path(output_dir)
+
+def write_assurance_bundle(bundle: AssuranceBundle, output_dir: Path | str) -> tuple[Path, ...]:
+    """Publish a bundle without discarding unrelated files or a failed replacement's predecessor."""
+
+    if Path(output_dir).is_symlink():
+        raise ValueError("Refusing to replace a symlinked bundle directory")
+    root = validate_output_dir(Path.cwd(), output_dir, artifact_label="assurance bundle")
+    names = set(bundle.files)
+    if "attestation.json" not in names or any(not name or Path(name).name != name or name == ".." for name in names):
+        raise ValueError("Invalid bundle filenames")
+    _check_destination(root, names)
     root.parent.mkdir(parents=True, exist_ok=True)
-    temporary = Path(tempfile.mkdtemp(prefix=f".{root.name}.", dir=root.parent))
-    try:
+    with tempfile.TemporaryDirectory(prefix=f".{root.name}.", dir=root.parent) as staging:
+        replacement = Path(staging) / "new"
+        replacement.mkdir()
         for name, source in bundle.files.items():
-            path = temporary / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(source)
+            (replacement / name).write_text(source, encoding="utf-8")
         if root.exists():
-            shutil.rmtree(root)
-        temporary.replace(root)
-    finally:
-        shutil.rmtree(temporary, ignore_errors=True)
+            # Keep the backup outside staging so a failed rollback cannot erase it.
+            backup = Path(tempfile.mkdtemp(prefix=f".{root.name}.backup-", dir=root.parent))
+            previous = backup / "previous"
+            root.rename(previous)
+            try:
+                _check_destination(previous, names)
+                replacement.rename(root)
+            except BaseException:
+                previous.rename(root)
+                raise
+            else:
+                shutil.rmtree(previous)
+            finally:
+                if not previous.exists():
+                    backup.rmdir()
+        else:
+            replacement.rename(root)
     return tuple(root / name for name in bundle.files)
 
 
