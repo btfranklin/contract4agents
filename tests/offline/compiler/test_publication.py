@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -72,3 +73,62 @@ def test_writer_cannot_replace_working_directory(tmp_path: Path, monkeypatch: py
     with pytest.raises(ContractError, match="COMPILE002"):
         write_artifacts(artifacts, working.parent)
     assert working.samefile(Path.cwd())
+
+
+def test_manifest_replaces_only_verified_outputs(tmp_path: Path) -> None:
+    source = _project(tmp_path / "source")
+    root = tmp_path / "out"
+    compile_project(source, root)
+    manifest = root / "compiler-manifest.json"
+    recorded = json.loads(manifest.read_bytes())
+    assert recorded["version"] == "1"
+    assert "schemas/Result.json" in recorded["files"]
+    plan = root / "plan.json"
+    plan.write_text("unmanaged")
+    (root / "docs/summary.md").unlink()
+    compile_project(_project(source, "Next"), root)
+    assert not (root / "schemas/Result.json").exists()
+    assert (root / "schemas/Next.json").is_file()
+    assert plan.read_text() == "unmanaged"
+    compile_project(source, root, check=True)
+
+
+@pytest.mark.parametrize("name", ["docs/summary.md", "schemas/Result.json", "docs/notes.md", "compiler-manifest.json"])
+def test_modified_and_untracked_files_are_never_removed(tmp_path: Path, name: str) -> None:
+    source = _project(tmp_path / "source")
+    root = tmp_path / "out"
+    compile_project(source, root)
+    (root / name).write_text("handwritten")
+    before = _snapshot(root)
+    with pytest.raises(ContractError, match="COMPILE002"):
+        compile_project(_project(source, "Next"), root)
+    assert _snapshot(root) == before
+
+
+def test_legacy_build_requires_exact_match_before_adoption(tmp_path: Path) -> None:
+    source = _project(tmp_path / "source")
+    root = tmp_path / "out"
+    compile_project(source, root)
+    original = _snapshot(root)
+    (root / "compiler-manifest.json").unlink()
+    legacy = _snapshot(root)
+    with pytest.raises(ContractError, match="COMPILE002"):
+        compile_project(_project(source, "Next"), root)
+    assert _snapshot(root) == legacy
+    compile_project(_project(source), root)
+    assert _snapshot(root) == original
+
+
+@pytest.mark.parametrize("entry", ["../notes.md", "docs/notes.md", "/outside.json"])
+def test_manifest_cannot_claim_unmanaged_paths(tmp_path: Path, entry: str) -> None:
+    source = _project(tmp_path / "source")
+    root = tmp_path / "out"
+    compile_project(source, root)
+    manifest = root / "compiler-manifest.json"
+    payload = json.loads(manifest.read_bytes())
+    payload["files"][entry] = "0" * 64
+    manifest.write_text(json.dumps(payload))
+    before = _snapshot(root)
+    with pytest.raises(ContractError, match="invalid compiler manifest entry"):
+        compile_project(source, root)
+    assert _snapshot(root) == before
