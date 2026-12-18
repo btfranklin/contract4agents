@@ -37,6 +37,9 @@ from contract4agents.materialization._annotations import (
 )
 from contract4agents.materialization._errors import MaterializationError, MaterializationIssue
 
+# Some SDKs add a free-form string parameter when no explicit model is supplied.
+EMPTY_DELEGATE_INPUT = contract_model("EmptyDelegateInput", {})
+
 
 @dataclass(frozen=True)
 class GeneratedEnum:

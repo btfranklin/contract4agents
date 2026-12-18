@@ -29,6 +29,7 @@ from contract4agents.materialization._tracing import (
     _emit_materialization_events,
 )
 from contract4agents.materialization._types import (
+    EMPTY_DELEGATE_INPUT,
     GeneratedType,
     build_parameter_model,
     output_type_for,
@@ -280,8 +281,8 @@ class AgentsSDK:
         return native_child.as_tool(
             tool_name=openai_tool_name(name),
             tool_description=description,
-            parameters=input_type,
-            include_input_schema=input_type is not None,
+            parameters=input_type or EMPTY_DELEGATE_INPUT,
+            include_input_schema=True,
         )
 
     def create_isolated_delegate_tool(
@@ -297,27 +298,14 @@ class AgentsSDK:
         environment: EnvironmentProvider,
     ) -> object:
         from agents import FunctionTool, Runner
-        from pydantic import BaseModel, TypeAdapter
 
-        if input_type is None:
-            schema: dict[str, object] = {
-                "type": "object",
-                "properties": {"input": {"type": "string"}},
-                "required": ["input"],
-                "additionalProperties": False,
-            }
-            adapter: TypeAdapter[object] | None = None
-        else:
-            if not issubclass(input_type, BaseModel):
-                raise TypeError("Isolated delegate inputs must be Pydantic models")
-            adapter = TypeAdapter[object](input_type)
-            schema = adapter.json_schema()
+        parameters = input_type or EMPTY_DELEGATE_INPUT
+        if not issubclass(parameters, BaseModel):
+            raise TypeError("Isolated delegate inputs must be Pydantic models")
+        schema = self.input_schema(parameters)
 
         async def invoke_tool(context: object, input_json: str) -> object:
-            payload = json.loads(input_json)
-            if adapter is not None:
-                parsed = adapter.validate_python(payload)
-                payload = adapter.dump_python(parsed, mode="json")
+            payload = parameters.model_validate(json.loads(input_json)).model_dump(mode="json")
             request = EnvironmentRunRequest(
                 isolation_id=isolation_id,
                 input_payload=payload,
@@ -348,7 +336,7 @@ class AgentsSDK:
         return FunctionTool(
             name=openai_tool_name(name),
             description=description,
-            params_json_schema=schema,
+            params_json_schema=dict(schema),
             on_invoke_tool=invoke_tool,
             strict_json_schema=True,
         )

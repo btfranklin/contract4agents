@@ -22,6 +22,7 @@ from contract4agents.materialization._models import ConfigurationConformanceEvid
 from contract4agents.materialization._openai_handoff import observed_handoff_schema
 from contract4agents.materialization._options import thaw_mapping
 from contract4agents.materialization._types import (
+    EMPTY_DELEGATE_INPUT,
     GeneratedType,
     annotation_name,
     build_parameter_model,
@@ -190,7 +191,7 @@ def validate_openai_configuration(
         )
         actual_name = _native_name(native_edge) if native_edge is not None else MISSING
         add(configuration_evidence(edge_id, "edge.identity", expected_name, actual_name), edge_id)
-        expected_input = input_types[edge.target_agent_id]
+        expected_input = input_types[edge.target_agent_id] or EMPTY_DELEGATE_INPUT
         expected_schema = (
             sdk.input_schema(expected_input)
             if edge.mode == "delegate"
@@ -323,9 +324,7 @@ def validate_openai_graph(
         edge = ir.composition[edge_id]
         if edge.mode != "delegate":
             continue
-        input_type = input_types[edge.target_agent_id]
-        if input_type is None:
-            continue
+        input_type = input_types[edge.target_agent_id] or EMPTY_DELEGATE_INPUT
         native_tool_description = sdk.describe_tool(native_tool)
         evidence = SchemaConformanceEvidence(
             semantic_id=edge_id,

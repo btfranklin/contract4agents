@@ -398,3 +398,42 @@ def test_handoff_history_is_observed_from_native_configuration(
 
     with pytest.raises(MaterializationError, match=code):
         materialize(tmp_path, target="openai", profile="test", provider=OpenAIMaterializationProvider(DriftingSDK()))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("isolated", [False, True])
+async def test_parameterless_delegate_has_strict_empty_input(
+    tmp_path: Path, isolated: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agents import FunctionTool, Runner
+
+    write_project(tmp_path, isolation=isolated)
+    source = tmp_path / "system.contract"
+    source.write_text(
+        source.read_text()
+        .replace("Child(request: Request)", "Child()")
+        .replace(
+            "    context current: Result from datasource records.current:\n        map query = input.request.value\n",
+            "",
+        )
+        .replace("    map request = input.request\n", "", 1)
+    )
+    system = materialize(tmp_path, target="openai", profile="test")
+    assert system.validation.complete
+    assert any(r.boundary == "delegate_input" and r.matches for r in system.validation.schema_conformance)
+    tool = cast(FunctionTool, cast(Agent[object], system.agents["Parent"]).tools[0])
+    assert tool.params_json_schema["properties"] == {}
+    assert tool.params_json_schema["additionalProperties"] is False
+    assert not tool.params_json_schema.get("required")
+
+    async def unexpected_run(*args: object, **kwargs: object) -> None:
+        pytest.fail("Unexpected child invocation")
+
+    monkeypatch.setattr(Runner, "run", unexpected_run)
+    extra = '{"input": "undeclared"}'
+    context = ToolContext[object](context=None, tool_name=tool.name, tool_call_id="call-1", tool_arguments=extra)
+    if isolated:
+        with pytest.raises(ValidationError, match="extra_forbidden"):
+            await tool.on_invoke_tool(context, extra)
+    else:
+        assert "Invalid JSON input" in str(await tool.on_invoke_tool(context, extra))
