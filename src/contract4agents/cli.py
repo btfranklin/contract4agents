@@ -147,7 +147,7 @@ def generate_cmd(root: Path, output_dir: Path, targets: tuple[str, ...], check_m
 
 @main.command("plan")
 @click.argument("root", type=click.Path(path_type=Path), default=".", required=False)
-@click.option("--target", required=True, help="Target adapter name.")
+@click.option("--target", required=True, help="Named target from contract4agents.targets.toml.")
 @click.option("--profile", required=True, help="Complete target profile name.")
 @click.option(
     "--bindings",
@@ -213,7 +213,7 @@ def _adapter_binding_validator(adapter: str) -> AdapterBindingValidator | None:
 
 @main.command("harness-config")
 @click.argument("root", type=click.Path(path_type=Path), default=".", required=False)
-@click.option("--target", required=True, help="AgentCore Harness target name.")
+@click.option("--target", required=True, help="Named AgentCore Harness target from contract4agents.targets.toml.")
 @click.option("--profile", required=True, help="Complete target profile name.")
 @click.option("--bindings", type=click.Path(path_type=Path), default=None)
 @click.option("--out", type=click.Path(path_type=Path), default=".contract/harness")
@@ -244,7 +244,7 @@ def _adapter_profile_validator(adapter: str) -> AdapterProfileValidator | None:
 
 @main.command("visualize")
 @click.argument("root", type=click.Path(path_type=Path), default=".", required=False)
-@click.option("--target", default=None, help="Optional target adapter for the planned layer.")
+@click.option("--target", default=None, help="Named target from contract4agents.targets.toml for the planned layer.")
 @click.option("--profile", default=None, help="Optional target profile for the planned layer.")
 @click.option("--bindings", "bindings_path", type=click.Path(path_type=Path), default=None)
 @click.option("--trace", "trace_path", type=click.Path(path_type=Path), default=None)
@@ -302,7 +302,7 @@ def eval_group() -> None:
 
 @eval_group.command("replay")
 @click.argument("root", type=click.Path(path_type=Path), default=".", required=False)
-@click.option("--target", required=True, help="Target adapter name.")
+@click.option("--target", required=True, help="Named target from contract4agents.targets.toml.")
 @click.option("--profile", required=True, help="Complete test profile name.")
 @click.option("--bindings", "bindings_path", type=click.Path(path_type=Path), default=None)
 @click.option("--data", "data_path", type=click.Path(path_type=Path), default=None, help="Eval-data JSON file.")
