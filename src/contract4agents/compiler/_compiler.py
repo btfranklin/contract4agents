@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from contract4agents.diagnostics import ContractError, Diagnostic, raise_if_errors
+from contract4agents.diagnostics import ContractError, Diagnostic
 from contract4agents.ir import (
     AgentIR,
     CanonicalIR,
@@ -30,7 +30,6 @@ from contract4agents.ir import (
 )
 from contract4agents.output_paths import validate_output_dir
 from contract4agents.parser import parse_project
-from contract4agents.semantics import analyze_project
 
 
 @dataclass(frozen=True)
@@ -62,7 +61,6 @@ def compile_project(
             ]
         )
     project = parse_project(root)
-    raise_if_errors(analyze_project(project).diagnostics)
     artifacts = build_artifacts(build_canonical_ir(project))
     if output_dir is not None:
         output_path = validate_output_dir(project.root, output_dir, artifact_label="compiler artifacts")

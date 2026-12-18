@@ -371,15 +371,21 @@ def test_artifact_writer_emits_graph_mermaid_and_self_contained_html(tmp_path: P
     assert "Contract4Agents system review" in (tmp_path / "index.html").read_text()
 
 
-def test_cli_visualize_writes_review_artifacts(tmp_path: Path) -> None:
+@pytest.mark.parametrize("planned", [False, True])
+def test_cli_visualize_writes_review_artifacts(tmp_path: Path, planned: bool) -> None:
     output_dir = tmp_path / "visualization"
-    result = CliRunner().invoke(main, ["visualize", str(INCIDENT_COMMAND), "--out", str(output_dir)])
+    args = ["visualize", str(INCIDENT_COMMAND), "--out", str(output_dir)]
+    if planned:
+        args.extend(["--target", "openai", "--profile", "test"])
+    result = CliRunner().invoke(main, args)
 
     assert result.exit_code == 0, result.output
     assert "Contract4Agents visualization written" in result.output
     graph = json.loads((output_dir / "graph.json").read_text())
     assert graph["version"] == "1"
     assert "IncidentCommander" in graph["agents"]
+    assert graph["project_root"] == str(INCIDENT_COMMAND)
+    assert bool(graph["plan_digest"]) is planned
 
 
 def test_visualization_public_facade_exports_api() -> None:

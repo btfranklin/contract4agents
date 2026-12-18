@@ -24,7 +24,7 @@ from contract4agents.codegen import (
     write_generated_code,
 )
 from contract4agents.compiler import compile_project
-from contract4agents.diagnostics import ContractError, Diagnostic, raise_if_errors
+from contract4agents.diagnostics import ContractError, Diagnostic
 from contract4agents.eval_campaigns import CampaignConfig, CampaignThresholds, FileEvalProvider, run_campaign
 from contract4agents.ir import build_canonical_ir
 from contract4agents.materialization import (
@@ -273,29 +273,22 @@ def visualize_cmd(
 
         if (target is None) != (profile is None):
             raise click.ClickException("--target and --profile must be supplied together")
-        project = parse_project(root)
-        raise_if_errors(analyze_project(project).diagnostics)
-        ir = build_canonical_ir(project)
-        plan = None
         planned = None
         if target is not None and profile is not None:
-            planned = plan_project(
-                root,
-                target=target,
-                profile=profile,
-                bindings=bindings_path,
-            )
-            plan = planned.plan
+            planned = plan_project(root, target=target, profile=profile, bindings=bindings_path)
+            ir = planned.ir
+        else:
+            ir = build_canonical_ir(parse_project(root))
         trace = load_trace_jsonl(trace_path) if trace_path is not None else None
         results = assess_controls(planned, trace) if planned is not None and trace is not None else ()
         graph = build_visualization_graph(
             ir,
-            project_root=project.root,
-            plan=plan,
+            project_root=root,
+            plan=planned.plan if planned is not None else None,
             trace=trace,
             control_results=results,
         )
-        output_path = validate_output_dir(project.root, output_dir, artifact_label="visualization artifacts")
+        output_path = validate_output_dir(root, output_dir, artifact_label="visualization artifacts")
         write_visualization_artifacts(graph, output_path)
         click.echo(f"Contract4Agents visualization written to {output_path}")
     except ContractError as exc:
